@@ -16,16 +16,6 @@ registry:
 
 # Comment Writer
 
-Field conventions:
-
-- `category`: short grouping such as `base`, `transversal`, `workflow`, `quality`, `security`, or `runtime`.
-- `domains`: stable domain tags used for routing.
-- `paths`: glob-like project paths that should activate this skill.
-- `keywords`: user/request/code keywords that should activate this skill.
-- `phases`: phases where this skill is usually useful: `explore`, `proposal`, `spec`, `design`, `task`, `apply`, `verify`, `archive`.
-- `related`: skills that should be considered when this skill is active.
-- `priority`: routing priority from 0 to 100. Higher means consider earlier when multiple skills match.
-
 ## Activation Contract
 
 Use this skill whenever the requested output is a short collaboration comment another person will read, including GitHub PR or issue comments, review feedback, requested changes, maintainer replies, and Slack, Discord, or asynchronous project updates.
@@ -106,12 +96,7 @@ gh pr view <PR_NUMBER> --json title,body,additions,deletions,changedFiles
 
 ## Output Contract
 
-Return:
-
-- Skill applied: `comment-writer` when a process note is useful.
-- The ready-to-send comment in the target context language.
-- Any factual assumption or missing evidence that prevents a confident message.
-- Alternative wording only when the user asks for options or tone variants.
+Return the ready-to-send comment in the target context language without appending a separate skill-use header. Mention missing factual evidence or alternative wordings only when needed or explicitly requested.
 
 ## References
 

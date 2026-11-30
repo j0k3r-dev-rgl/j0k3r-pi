@@ -192,6 +192,12 @@ function planAt(dir) {
   }
   const units = [];
   const owners = new Map();
+  let hasDualTrack = false;
+  const dualTrackPair = (a, b) => {
+    const mA = a.match(/^UNIT-(TESTS|IMPL)(-[A-Z0-9-]+)?$/);
+    const mB = b.match(/^UNIT-(TESTS|IMPL)(-[A-Z0-9-]+)?$/);
+    return Boolean(mA && mB && mA[1] !== mB[1] && (mA[2] ?? '') === (mB[2] ?? ''));
+  };
   const sequence = section(text, 'Apply Sequence');
   if (!sequence && /^## Apply Sequence\s*$/im.test(prose(text))) fail('Apply Sequence must not be empty');
   const stages = new Map();
@@ -203,7 +209,7 @@ function planAt(dir) {
       stages.set(match[1], minis);
       for (const id of minis) {
         if (!ids.has(id) || owners.has(id)) fail(`Invalid apply MINI ownership: ${id}`);
-        owners.set(id, match[1]);
+        owners.set(id, [match[1]]);
       }
     }
     if (stages.size !== 2) fail('Apply Sequence requires Preparation and Integration');
@@ -221,27 +227,39 @@ function planAt(dir) {
       if (areas.slice(0, i).some(overlaps) || units.some((unit) => unit.areas.some(overlaps))) fail('Parallel Units have overlapping write surfaces');
     }
     const minis = match[2].split(', ');
+    const unitSeen = new Set();
     for (const id of minis) {
-      if (!ids.has(id) || owners.has(id)) fail(`Invalid parallel MINI ownership: ${id}`);
-      owners.set(id, match[1]);
+      if (!ids.has(id) || unitSeen.has(id)) fail(`Invalid parallel MINI ownership: ${id}`);
+      unitSeen.add(id);
+      const existing = owners.get(id);
+      if (!existing) {
+        owners.set(id, [match[1]]);
+      } else if (existing.length === 1 && dualTrackPair(existing[0], match[1])) {
+        existing.push(match[1]);
+        hasDualTrack = true;
+      } else {
+        fail(`Invalid parallel MINI ownership: ${id}`);
+      }
     }
     units.push({ id: match[1], areas, minis });
   }
   if (sequence && units.length < 2) fail('Apply Sequence requires at least two Parallel Units');
   if (units.length) {
     if (owners.size !== ids.size) fail('Parallel Units and Apply Sequence must assign every MINI once');
+    const sameOwners = (a, b) => a.length === b.length && a.every((o) => b.includes(o));
+    const isStage = (list, stage) => list.length === 1 && list[0] === stage;
     for (const [id, deps] of dependencies) {
-      const owner = owners.get(id);
+      const ownerList = owners.get(id);
       for (const dep of deps) {
-        const prerequisite = owners.get(dep);
-        const earlierStage = sequence && (owner === 'Integration' || (owner !== 'Preparation' && prerequisite === 'Preparation'));
-        if (owner === prerequisite || earlierStage) continue;
+        const prereqList = owners.get(dep);
+        const earlierStage = sequence && (isStage(ownerList, 'Integration') || (!isStage(ownerList, 'Preparation') && isStage(prereqList, 'Preparation')));
+        if (sameOwners(ownerList, prereqList) || earlierStage) continue;
         fail(`Cross-unit parallel dependency: ${id}`);
       }
     }
   }
   const integrated = section(text, 'Integrated Validation');
-  if (sequence && (!/^- Owner: \S[^\n]*$/m.test(integrated) || !/^- Command: \S[^\n]*$/m.test(integrated))) fail('Apply Sequence requires Integrated Validation Owner and Command');
+  if ((sequence || hasDualTrack) && (!/^- Owner: \S[^\n]*$/m.test(integrated) || !/^- Command: \S[^\n]*$/m.test(integrated))) fail('Apply Sequence and Dual-Track Parallel TDD require Integrated Validation Owner and Command');
   const contracts = [];
   for (const line of section(text, 'Project Contracts').split(/\r?\n/).filter((line) => line.trim())) {
     if (!line.startsWith('- ')) fail('Malformed Project Contracts line');

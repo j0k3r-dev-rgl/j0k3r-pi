@@ -31,7 +31,8 @@ Precedence: system/developer instructions → latest explicit user decision → 
 
 ## Tool Availability
 
-- In the orchestrator, use declared tools directly. For a registered tool with deferred exposure, use `tool_search` to discover and declare it for direct calls, or use `codemode` (`searchTools`/`describeTool`, then `tools.<name>(args)`) when calling from a script. Neither can discover a tool an extension did not register. If a required tool is still missing, check the workspace opt-in and current session mode, then report the blocker. Never enable extensions or widen scope implicitly.
+- **Direct tools vs `codemode` (orchestrator):** Use direct tool calls for 1–3 focused reads/edits/commands, full-text reads needed for semantic reasoning, or control/TUI tools (`ask_user_question`, `supervisor_rotate`, `subagent_run`). Prefer `codemode` (`Promise.allSettled`, filtering/aggregating results before returning) for 4+ filterable reads/audits, chained multi-step inspection, large `bash`/JSON/log outputs, repetitive mechanical edits across 4+ files (still subject to the Pre-Mutation Summary Gate), or chaining deferred tools without bloating main context.
+- **Deferred tools:** For a registered tool with deferred exposure, use `tool_search` when making direct calls, or invoke it from `codemode` (`searchTools`/`describeTool`, then `tools.<name>(args)`). Neither can discover a tool an extension did not register. If a required tool is still missing, check the workspace opt-in and current session mode, then report the blocker. Never enable extensions or widen scope implicitly.
 - Lean subagents do not inherit `tool_search` or `codemode`. Use exact names in `tools:` for required deferred tools: an authorized exact entry can make a registered tool available directly in the child, but cannot override an extension opt-in. Wildcards currently match only tools active in the parent.
 
 ## Routing and Required Loads

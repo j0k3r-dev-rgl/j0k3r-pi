@@ -1068,3 +1068,233 @@ test('workflow-check opt-in guard reads .pi/extensions.json', async (t) => {
   const indexSrc = readFileSync(new URL('../index.ts', import.meta.url), 'utf8');
   assert.match(indexSrc, /if\s*\(!isExtensionEnabled\('workflow-check',\s*cwd\)\)\s*return;/);
 });
+
+test('Dual-Track Parallel TDD allows shared behavioral MINI between UNIT-TESTS and UNIT-IMPL with disjoint writable roots and Wave 2 remediation executors', (t) => {
+  const f = fixture(t);
+  mkdirSync(join(f.root, 'test'), { recursive: true });
+  const planPath = join(f.dir, 'plan.md');
+  const dualTrackPlan = [
+    '## Workflow Status',
+    '- Status: READY',
+    '- Blockers: None',
+    '',
+    '## Goal',
+    'Implement user validation with Dual-Track Parallel TDD.',
+    '',
+    '## Scope & Exclusions',
+    'Production code in src and tests in test; no config changes.',
+    '',
+    '## Execution Scope',
+    `- Root: ${f.root}`,
+    '- Allowed Paths:',
+    `  - ${join(f.root, 'src/**')}`,
+    `  - ${join(f.root, 'test/**')}`,
+    '- Writable Paths:',
+    `  - ${join(f.root, 'src/**')}`,
+    `  - ${join(f.root, 'test/**')}`,
+    '- Allowed Bash:',
+    '  - node --test test/*.test.js',
+    '- Notes: Strict write isolation between UNIT-TESTS and UNIT-IMPL.',
+    '',
+    '## MINI-001: Validate input contract',
+    '- Contract: Export validateInput rejecting null/empty/whitespace values.',
+    '- Acceptance: Returns normalized value for valid input and throws ValidationError for invalid inputs.',
+    '- Canonical sources: User request.',
+    '- Validation: Run node --test test/*.test.js after fan-in.',
+    '- Depends on: None',
+    '',
+    '## MINI-002: Reject hostile characters',
+    '- Contract: validateInput rejects control characters and oversized payloads.',
+    '- Acceptance: Throws ValidationError with code INVALID_INPUT.',
+    '- Canonical sources: User request.',
+    '- Validation: Run node --test test/*.test.js after fan-in.',
+    '- Depends on: MINI-001',
+    '',
+    '## Parallel Units',
+    `- UNIT-TESTS: MINI-001, MINI-002 | Writable: ${join(f.root, 'test/**')}`,
+    `- UNIT-IMPL: MINI-001, MINI-002 | Writable: ${join(f.root, 'src/**')}`,
+    '',
+    '## Integrated Validation',
+    '- Owner: Orchestrator',
+    '- Command: node --test test/*.test.js',
+    '',
+    '## Risks & Constraints',
+    'Dual-Track Parallel TDD separates test authoring from production implementation.',
+    '',
+    '## Open Decisions',
+    'None',
+    '',
+    '## Next Permitted Action',
+    'Check plan and authorize apply.',
+    '',
+  ].join('\n');
+  writeFileSync(planPath, dualTrackPlan);
+
+  const plan = checkWorkflow(f.dir, 'plan');
+  assert.equal(plan.contract_count, 2);
+  recordWorkflow(f.dir, 'authorize', { author: 'j0k3r', reference: 'dual-track approval', plan_sha256: plan.plan_sha256 });
+  recordWorkflow(f.dir, 'baseline', { label: 'wave-1' });
+
+  // Wave 1 parallel outputs in strictly disjoint roots
+  const prodFile = writeFileAt(join(f.root, 'src/validator.js'), 'export function validateInput(v) { return String(v).trim(); }\n');
+  const testFile = writeFileAt(join(f.root, 'test/validator.test.js'), 'import assert from "node:assert/strict";\n');
+  const ready = '## Workflow Status\n- Status: READY\n- Blockers: None\n';
+  writeFileSync(join(f.dir, 'apply-UNIT-TESTS.md'), `${ready}\n## Implementation Summary\nMINI-001, MINI-002\n`);
+  writeFileSync(join(f.dir, 'apply-UNIT-IMPL.md'), `${ready}\n## Implementation Summary\nMINI-001, MINI-002\n`);
+
+  const surface = checkWorkflow(f.dir, 'surface', { baseline_id: 'wave-1' });
+  assert.equal(surface.surface_status, 'CLEAN');
+  assert.deepEqual(surface.by_owner['UNIT-IMPL']?.created, [prodFile]);
+  assert.deepEqual(surface.by_owner['UNIT-TESTS']?.created, [testFile]);
+
+  // Wave 2 remediation adds a 3rd executor identity; all 3 are recorded and blocked from verify
+  writeFileSync(prodFile, 'export function validateInput(v) { if (!v || !v.trim()) throw new Error("INVALID_INPUT"); return v.trim(); }\n');
+  recordWorkflow(f.dir, 'candidate', {
+    executors: ['session-tests-w1', 'session-impl-w1', 'session-impl-w2'],
+    files: surface.candidate_files,
+  });
+  checkWorkflow(f.dir, 'verify');
+
+  writeFileSync(join(f.dir, 'verify.md'), [
+    ready,
+    '## Verification Result',
+    'Verification Result: PASS',
+    '## Evidence Matrix',
+    '| MINI-001 | test + code check | PASS |',
+    '| MINI-002 | hostile input check | PASS |',
+  ].join('\n'));
+  assert.throws(
+    () => recordWorkflow(f.dir, 'verify', { executor: 'session-impl-w2' }),
+    /independent session\/task executor/,
+  );
+  recordWorkflow(f.dir, 'verify', { executor: 'session-verifier' });
+  checkWorkflow(f.dir, 'deliver');
+});
+
+test('Dual-Track Parallel TDD supports matching suffixed pairs and Apply Sequence while rejecting invalid sharing and missing Integrated Validation', (t) => {
+  const f = fixture(t);
+  mkdirSync(join(f.root, 'src/auth'), { recursive: true });
+  mkdirSync(join(f.root, 'test/auth'), { recursive: true });
+  mkdirSync(join(f.root, 'src/shared'), { recursive: true });
+
+  const makePlan = ({ sequenceBlock = '', unitsBlock, integratedBlock = '## Integrated Validation\n- Owner: Orchestrator\n- Command: node --test\n' }) => [
+    '## Workflow Status',
+    '- Status: READY',
+    '- Blockers: None',
+    '',
+    '## Goal',
+    'Test Dual-Track validation boundaries.',
+    '',
+    '## Scope & Exclusions',
+    'Auth module and tests.',
+    '',
+    '## Execution Scope',
+    `- Root: ${f.root}`,
+    '- Allowed Paths:',
+    `  - ${join(f.root, 'src/**')}`,
+    `  - ${join(f.root, 'test/**')}`,
+    '- Writable Paths:',
+    `  - ${join(f.root, 'src/**')}`,
+    `  - ${join(f.root, 'test/**')}`,
+    '- Allowed Bash:',
+    '  - node --test',
+    '- Notes: Isolated test.',
+    '',
+    '## MINI-001: Contract stub',
+    '- Contract: Export AuthResult type.',
+    '- Acceptance: Compiles cleanly.',
+    '- Canonical sources: User request.',
+    '- Validation: Typecheck.',
+    '- Depends on: None',
+    '',
+    '## MINI-002: Auth behavior',
+    '- Contract: Reject invalid credentials.',
+    '- Acceptance: Returns 401.',
+    '- Canonical sources: User request.',
+    '- Validation: Unit tests.',
+    '- Depends on: MINI-001',
+    '',
+    sequenceBlock,
+    '## Parallel Units',
+    unitsBlock,
+    '',
+    integratedBlock,
+    '## Risks & Constraints',
+    'Bounded test.',
+    '',
+    '## Open Decisions',
+    'None',
+    '',
+    '## Next Permitted Action',
+    'Check plan.',
+    '',
+  ].join('\n');
+
+  // Valid: Preparation + suffixed Dual-Track pair UNIT-TESTS-AUTH / UNIT-IMPL-AUTH
+  writeFileSync(join(f.dir, 'plan.md'), makePlan({
+    sequenceBlock: '## Apply Sequence\n- Preparation: MINI-001\n- Integration: None\n',
+    unitsBlock: [
+      `- UNIT-TESTS-AUTH: MINI-002 | Writable: ${join(f.root, 'test/auth/**')}`,
+      `- UNIT-IMPL-AUTH: MINI-002 | Writable: ${join(f.root, 'src/auth/**')}`,
+    ].join('\n'),
+  }));
+  assert.equal(checkWorkflow(f.dir, 'plan').contract_count, 2);
+
+  // Reject: Dual-Track shared MINI without Integrated Validation
+  writeFileSync(join(f.dir, 'plan.md'), makePlan({
+    unitsBlock: [
+      `- UNIT-TESTS: MINI-001, MINI-002 | Writable: ${join(f.root, 'test/**')}`,
+      `- UNIT-IMPL: MINI-001, MINI-002 | Writable: ${join(f.root, 'src/**')}`,
+    ].join('\n'),
+    integratedBlock: '',
+  }));
+  assert.throws(() => checkWorkflow(f.dir, 'plan'), /Integrated Validation/);
+
+  // Reject: mismatched suffixes cannot share a MINI
+  writeFileSync(join(f.dir, 'plan.md'), makePlan({
+    sequenceBlock: '## Apply Sequence\n- Preparation: MINI-001\n- Integration: None\n',
+    unitsBlock: [
+      `- UNIT-TESTS-AUTH: MINI-002 | Writable: ${join(f.root, 'test/auth/**')}`,
+      `- UNIT-IMPL-BILLING: MINI-002 | Writable: ${join(f.root, 'src/auth/**')}`,
+    ].join('\n'),
+  }));
+  assert.throws(() => checkWorkflow(f.dir, 'plan'), /Invalid parallel MINI ownership/);
+
+  // Reject: arbitrary units UNIT-A and UNIT-B still cannot share a MINI
+  writeFileSync(join(f.dir, 'plan.md'), makePlan({
+    sequenceBlock: '## Apply Sequence\n- Preparation: MINI-001\n- Integration: None\n',
+    unitsBlock: [
+      `- UNIT-A: MINI-002 | Writable: ${join(f.root, 'test/auth/**')}`,
+      `- UNIT-B: MINI-002 | Writable: ${join(f.root, 'src/auth/**')}`,
+    ].join('\n'),
+  }));
+  assert.throws(() => checkWorkflow(f.dir, 'plan'), /Invalid parallel MINI ownership/);
+
+  // Reject: Preparation cannot share a MINI with UNIT-TESTS or UNIT-IMPL
+  writeFileSync(join(f.dir, 'plan.md'), makePlan({
+    sequenceBlock: '## Apply Sequence\n- Preparation: MINI-001\n- Integration: None\n',
+    unitsBlock: [
+      `- UNIT-TESTS: MINI-001, MINI-002 | Writable: ${join(f.root, 'test/**')}`,
+      `- UNIT-IMPL: MINI-002 | Writable: ${join(f.root, 'src/**')}`,
+    ].join('\n'),
+  }));
+  assert.throws(() => checkWorkflow(f.dir, 'plan'), /Invalid parallel MINI ownership/);
+
+  // Reject: duplicate MINI inside the same unit
+  writeFileSync(join(f.dir, 'plan.md'), makePlan({
+    unitsBlock: [
+      `- UNIT-TESTS: MINI-001, MINI-001 | Writable: ${join(f.root, 'test/**')}`,
+      `- UNIT-IMPL: MINI-001, MINI-002 | Writable: ${join(f.root, 'src/**')}`,
+    ].join('\n'),
+  }));
+  assert.throws(() => checkWorkflow(f.dir, 'plan'), /Invalid parallel MINI ownership/);
+
+  // Reject: overlapping writable surfaces even in Dual-Track
+  writeFileSync(join(f.dir, 'plan.md'), makePlan({
+    unitsBlock: [
+      `- UNIT-TESTS: MINI-001, MINI-002 | Writable: ${join(f.root, 'src/**')}`,
+      `- UNIT-IMPL: MINI-001, MINI-002 | Writable: ${join(f.root, 'src/auth/**')}`,
+    ].join('\n'),
+  }));
+  assert.throws(() => checkWorkflow(f.dir, 'plan'), /overlapping write surfaces/);
+});

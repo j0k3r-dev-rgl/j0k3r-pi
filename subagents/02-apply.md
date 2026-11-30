@@ -48,7 +48,7 @@ The delegated prompt must provide the seven standard fields in order and must ex
 
 If any required reference is missing, placeholder-based, contradictory, or outside scope, stop and use the Circuit Breaker below; never invent authority.
 
-The authorization may be supplied in prose, but it must contain all required facts. Do not require a special table format when the prompt gives author, session/time or message reference, authorized action, authorized scope, authority artifact, and candidate/change slug unambiguously. For remediation after a failed verify, a prior explicit apply authorization remains valid only when the prompt also cites the failed `verify.md`, the current `plan.md` Execution Scope, and the workflow next action authorizing return to apply/remediation.
+The authorization may be supplied in prose, but it must contain all required facts. Do not require a special table format when the prompt gives author, session/time or message reference, authorized action, authorized scope, authority artifact, and candidate/change slug unambiguously. For remediation after a failed verify, a prior explicit apply authorization remains valid only when the prompt also cites the failed `verify.md`, the current `plan.md` Execution Scope, and the workflow next action authorizing return to apply/remediation. For Dual-Track Parallel TDD Wave 2 remediation after a failed post-join `Integrated Validation`, the prior explicit apply authorization remains valid within unchanged scope when the prompt cites the failed `Integrated Validation` result, current `plan.md`, and bounded remediation round (max 2); preserve all Wave 1 and Wave 2 task/session identities inside `apply-UNIT-IMPL.md`.
 
 ## Boundaries
 

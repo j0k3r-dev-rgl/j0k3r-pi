@@ -4,14 +4,7 @@ description: "define a startup product vision, measurable outcomes, MVP hypothes
 license: Apache-2.0
 metadata:
   author: j0k3r
-  version: "1.1"
-registry:
-  category: "product"
-  domains: "product-definition, mvp-scoping, product-outcomes, functional-capabilities"
-  paths: "docs/01-product/**/*.md"
-  keywords: "product definition, define product vision, MVP, define MVP, create MVP, define MVP hypothesis, scope the MVP, product scope, product success metrics, user journeys, functional capabilities, definir producto, definir alcance del MVP, modulos funcionales del producto"
-  related: "project-documentation, anti-overengineering"
-  priority: 92
+  version: "1.2"
 ---
 
 # Product Definition
@@ -97,19 +90,7 @@ docs/01-product/
 
 ## Output Contract
 
-Return:
-
-- Skills applied: `product-definition`, `startup-documentation`, and `anti-overengineering`; `product-discovery` when discovery revision was separately authorized.
-- Product decision and approved discovery inputs used.
-- Documents created or updated under `docs/01-product/`.
-- MVP type, hypothesis, smallest credible experience, and explicit exclusions.
-- User-owned choices requested and resolved.
-- Capabilities included with their value, learning, measurement, or mandatory-constraint links.
-- Assumptions and unknowns preserved.
-- Phase/stage terminology disposition: product part, future extension/exclusion, delivery sequencing, or `None`.
-- Architecture, technology, sprint planning, and implementation performed: `None`.
-- Validation executed.
-- One next permitted action.
+Respond concisely without a separate skill-use header: state the document(s) created or updated under `docs/01-product/`, MVP type/hypothesis/exclusions, resolved or open user decisions, validation run, and one next permitted action.
 
 ## References
 

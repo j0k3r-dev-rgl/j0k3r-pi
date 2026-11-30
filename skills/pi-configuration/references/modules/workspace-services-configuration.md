@@ -9,16 +9,6 @@ metadata:
 
 # Workspace Services Configuration
 
-Field conventions:
-
-- `category`: short grouping such as `base`, `transversal`, `workflow`, `quality`, `security`, or `runtime`.
-- `domains`: stable domain tags used for routing.
-- `paths`: configuration and runtime paths that should route to this module, including nested project workspaces outside the agent root.
-- `keywords`: configuration-only phrases, tool names, and field names that should route to this module.
-- `phases`: keep empty for configuration-only skills so phase routing alone does not load it.
-- `related`: configuration-adjacent skills only; do not add implementation or workflow skills for normal config help.
-- `priority`: route similarly to other extension configuration skills.
-
 ## Activation Contract
 
 Use this module only when the user asks how to configure, enable, review, troubleshoot, or explain the Pi Workspace Services Extension configuration for a workspace, especially `.pi/workspace-services.json`, project-relative `compose_file`, configured service names, `env_file`, service commands, local logs/state under `.pi/workspace-services/`, or Git ignore handling for local runtime files.
@@ -118,16 +108,7 @@ Recommended `.gitignore` entry:
 
 ## Output Contract
 
-Return:
-
-- Configuration module applied: `workspace-services-configuration`.
-- Workspace root and config path reviewed or changed.
-- Services added, updated, or preserved, with commands and `env_file` booleans but no secret values.
-- Configured project-relative `compose_file`, or root autodetection when omitted; explain stack target scope.
-- Git ignore handling for `.pi/workspace-services/`.
-- Validation executed, such as JSON syntax check, `workspace_services_list`, or why it was not run.
-- Required `/reload` or restart note.
-- Risks, drift, or open decisions such as unknown commands, env-file choice, dirty worktree overlap, or service names.
+Respond concisely without a separate module header: state the workspace config path, services/compose_file added or preserved (no secrets), `.gitignore` handling for `.pi/workspace-services/`, validation run, `/reload` requirement, and any open decisions.
 
 ## References
 

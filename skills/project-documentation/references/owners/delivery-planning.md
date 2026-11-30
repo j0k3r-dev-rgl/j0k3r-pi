@@ -4,14 +4,7 @@ description: "turn approved product requirements and architecture into outcome-o
 license: Apache-2.0
 metadata:
   author: j0k3r
-  version: "1.3"
-registry:
-  category: "domain"
-  domains: "delivery-planning, roadmaps, sprint-planning, vertical-slicing, definition-of-done"
-  paths: "docs/04-delivery/**/*.md"
-  keywords: "delivery planning, outcome roadmap, roadmap, create roadmap, delivery roadmap, increment, delivery increment, plan increment, delivery model, release sequencing, plan sprint, sprint goal, vertical slice, Definition of Done, planificar entrega, planificar sprint, modulo funcional completo, corte vertical"
-  related: "project-documentation, anti-overengineering, tdd"
-  priority: 92
+  version: "1.4"
 ---
 
 # Delivery Planning
@@ -106,22 +99,7 @@ docs/04-delivery/
 
 ## Output Contract
 
-Return:
-
-- Skills applied: `delivery-planning`, `startup-documentation`, and `anti-overengineering`; `tdd` when code work is planned.
-- Delivery decision and approved input IDs.
-- Delivery model and reason selected.
-- Roadmap, increment, sprint, or Definition of Done documents created or updated.
-- Sprint goal and small vertical module expected to be fully functional against its approved boundary.
-- Questions asked, recommendations offered without assumptions, unresolved choices blocked, and mini-summary confirmation evidence for each increment or sprint defined.
-- Scope, exclusions, dependencies, capacity assumptions, provisional constraints, data-safe rollback/mitigation, and user-owned commitments.
-- Git trace recommendation and linked authorized commit hash for completed increments/sprints, or `Not authorized — <reason>` / `Not created — <reason>` when no commit hash exists.
-- Planned change-type validation and acceptance/conformance evidence expectations, broader-quality and product-validation expectations, and anticipated learning-decision/change-request links.
-- Observed execution evidence only when already produced by a separately authorized Pi workflow: TDD/check results, result status, affected owner dispositions, next-increment eligibility, applicable data-change evidence, and release authorization; otherwise `None`.
-- Speculative dates, ceremonies, infrastructure, and future sprints added: `None`.
-- Implementation or release performed: `None` unless separately authorized.
-- Validation executed.
-- One next permitted action.
+Respond concisely without a separate skill-use header: state the delivery document(s) created or updated, delivery model/goal/vertical slice, user decisions confirmed or open, Git trace / commit hash status (if applicable), planned or observed validation status, validation run on docs, and one next permitted action.
 
 ## References
 

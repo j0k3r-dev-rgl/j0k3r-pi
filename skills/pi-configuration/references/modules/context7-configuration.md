@@ -9,16 +9,6 @@ metadata:
 
 # Context7 Configuration
 
-Field conventions:
-
-- `category`: short grouping such as `base`, `transversal`, `workflow`, `quality`, `security`, or `runtime`.
-- `domains`: stable domain tags used for routing.
-- `paths`: glob-like project paths that should route to this module.
-- `keywords`: configuration-only keywords that should route to this module.
-- `phases`: keep empty for configuration-only skills so phase routing alone does not load them.
-- `related`: configuration-adjacent skills only; do not add usage, implementation, or workflow skills.
-- `priority`: routing priority from 0 to 100. Higher means consider earlier when multiple skills match.
-
 ## Activation Contract
 
 Use this module only when the user asks how to configure Context7 in Pi or when editing/reviewing Context7 configuration files such as `.pi/context7.json` or agent-root `context7.json`. Cover cache settings, output defaults, and API-key readiness as configuration topics only.
@@ -66,14 +56,7 @@ Recommended project config:
 
 ## Output Contract
 
-Return:
-
-- Configuration module applied: `context7-configuration`.
-- Config path reviewed or changed.
-- Cache/default values set or preserved.
-- Secret handling confirmation.
-- Readiness/status validation executed, or the concrete reason it was not run.
-- Required reload/restart note and open risks.
+Respond concisely without a separate module header: state the config path reviewed or changed, cache/default values, secret-handling boundary, readiness check run, `/reload` requirement, and open risks.
 
 ## References
 

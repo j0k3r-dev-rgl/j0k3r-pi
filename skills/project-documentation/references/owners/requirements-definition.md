@@ -4,14 +4,7 @@ description: "translate approved product capabilities into small, traceable func
 license: Apache-2.0
 metadata:
   author: j0k3r
-  version: "1.1"
-registry:
-  category: "product"
-  domains: "requirements-engineering, functional-requirements, quality-requirements, requirements-traceability"
-  paths: "docs/02-requirements/**/*.md"
-  keywords: "requirements definition, product requirements, application requirements, functional module requirements, define functional requirements, quality requirements, acceptance criteria, requirements traceability, definir requisitos, requisitos funcionales, criterios de aceptacion, requisitos de calidad"
-  related: "project-documentation, anti-overengineering"
-  priority: 92
+  version: "1.2"
 ---
 
 # Requirements Definition
@@ -90,19 +83,7 @@ docs/02-requirements/
 
 ## Output Contract
 
-Return:
-
-- Skills applied: `requirements-definition`, `startup-documentation`, and `anti-overengineering`; `product-definition` only when a parent revision was separately authorized.
-- Parent product documents and stable IDs used.
-- Requirement, acceptance, quality, and constraint IDs created or updated.
-- Documents created or updated under `docs/02-requirements/`.
-- User decisions requested and resolved.
-- Applicable quality areas included with justification; speculative quality targets added: `None`.
-- Traceability from requirement to product outcome, capability, journey, hypothesis, or mandatory constraint, plus requirement/acceptance links expected from conformance evidence.
-- Phase/stage terminology disposition: app behavior, future extension/exclusion, delivery sequencing, or `None`.
-- Architecture, technology, migration mechanism, sprint planning, and implementation performed: `None`.
-- Validation executed.
-- One next permitted action.
+Respond concisely without a separate skill-use header: state the document(s) and stable requirement/acceptance IDs created or updated under `docs/02-requirements/`, parent product links, resolved or open user decisions, validation run, and one next permitted action.
 
 ## References
 

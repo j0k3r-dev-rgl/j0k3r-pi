@@ -16,16 +16,6 @@ registry:
 
 # Pi Extension Authoring
 
-Field conventions:
-
-- `category`: short grouping such as `base`, `transversal`, `workflow`, `quality`, `security`, or `runtime`.
-- `domains`: stable domain tags used for routing.
-- `paths`: glob-like project paths that should activate the skill.
-- `keywords`: canonical English terms plus common user aliases.
-- `phases`: phases where the skill is useful: `explore`, `proposal`, `spec`, `design`, `task`, `apply`, `verify`, or `archive`.
-- `related`: skills a future agent should realistically consider one hop away.
-- `priority`: routing priority from 0 to 100. More specific skills should outrank generic helpers.
-
 ## Activation Contract
 
 Use this skill when creating, restructuring, or reviewing a Pi extension; registering custom tools or lifecycle hooks; designing extension configuration or provider boundaries; or implementing tool-call and tool-result rendering in the Pi TUI.
@@ -174,19 +164,7 @@ Use a custom reusable component only when native components cannot express the r
 
 ## Output Contract
 
-Return:
-
-- Skill applied: `pi-extension-authoring`.
-- Extension scope and path.
-- Pi documentation and examples inspected.
-- Public tools and canonical folder structure created or changed.
-- Dependency-independence evidence: extension-owned declarations/install environment, no sibling-extension package resolution, and package-local validation.
-- Lifecycle, configuration, security, and provider boundaries considered.
-- Model-facing output budget and lossless continuation strategy.
-- Native collapsed/expanded rendering used, including `isPartial` and error behavior.
-- Any custom component introduced and why native components were insufficient.
-- Confirmation that `tdd` owned the testing workflow and the validation it selected.
-- Review findings, manual TUI checks, remaining risks, and reload requirements.
+Integrate a concise summary into the governing task response without appending a separate skill-use header. Cover only what is relevant to the change: touched extension path and public tools, dependency-independence validation, output/continuation and rendering notes (plus justification if a custom component was added), validation run under `tdd`, reload requirements, and any manual TUI checks or remaining risks.
 
 ## References
 

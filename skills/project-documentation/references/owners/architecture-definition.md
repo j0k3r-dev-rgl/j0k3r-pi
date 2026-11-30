@@ -4,14 +4,7 @@ description: "define evidence-driven software or startup architecture documentat
 license: Apache-2.0
 metadata:
   author: j0k3r
-  version: "1.1"
-registry:
-  category: "domain"
-  domains: "software-architecture, architecture-drivers, system-boundaries, data-and-trust-boundaries"
-  paths: "docs/03-architecture/00-architecture-drivers.md, docs/03-architecture/01-system-context.md, docs/03-architecture/02-system-boundaries.md, docs/03-architecture/03-data-and-trust-boundaries.md, docs/03-architecture/04-deployment-view.md"
-  keywords: "define software architecture, architecture drivers, system context, system boundaries, data and trust boundaries, deployment view, definir arquitectura, limites del sistema, atributos de calidad"
-  related: "project-documentation, anti-overengineering"
-  priority: 92
+  version: "1.2"
 ---
 
 # Architecture Definition
@@ -88,19 +81,7 @@ docs/03-architecture/
 
 ## Output Contract
 
-Return:
-
-- Skills applied: `architecture-definition`, `startup-documentation`, and `anti-overengineering`; `technical-decisions` only for a separately authorized decision.
-- Architecture question and approved requirement/constraint IDs used.
-- Architecture views created or updated.
-- Drivers, linked quality/constraint IDs, knockout constraints, assumptions, applicable security/privacy threat/risk dispositions and `ACCEPT`/`DEFER` review conditions, verification/response ownership, and unknown targets kept explicit.
-- User-owned boundary and trade-off decisions requested and resolved.
-- Simpler viable baseline considered.
-- Phase/stage terminology disposition: current product/app boundary, future extension/exclusion, delivery sequencing, or `None`.
-- Technology/vendor choices, migrations, sprint plans, and implementation performed: `None`.
-- ADRs required, linked, or `None`.
-- Validation executed.
-- One next permitted action.
+Respond concisely without a separate skill-use header: state the architecture view(s) created or updated, approved requirement/constraint IDs traced, key drivers/trade-offs/threat dispositions resolved or open, simpler baseline considered, ADRs needed (if any), validation run, and one next permitted action.
 
 ## References
 

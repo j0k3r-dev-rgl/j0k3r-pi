@@ -4,14 +4,7 @@ description: "onboard, inspect, and document an existing software project after 
 license: Apache-2.0
 metadata:
   author: j0k3r
-  version: "1.3"
-registry:
-  category: "product"
-  domains: "existing-project-onboarding, project-reconstruction, as-is-documentation, documentation-orchestration"
-  paths: "docs/00-discovery/05-existing-project/**/*.md"
-  keywords: "existing project, existing project onboarding, document existing project, scan project, scan existing project, scan an existing project, document codebase, existing codebase, scan this existing codebase, scan codebase for documentation, modular documentation baseline, onboarding evidence, project documentation from code, generate all necessary modular documentation, reconstruct modular documentation baseline, reconstruct project documentation, generate documentation from codebase, legacy project documentation, proyecto existente, documentar codigo, documentar proyecto existente, escanear proyecto, escanear proyecto existente, generar documentacion del proyecto, reconstruir documentacion"
-  related: "project-documentation, anti-overengineering"
-  priority: 94
+  version: "1.4"
 ---
 
 # Existing Project Onboarding
@@ -58,8 +51,8 @@ Do not activate it for a new project with no existing implementation, a single f
 - The principal alone consolidates evidence, asks the user questions, applies canonical owner skills, and writes lifecycle documents. Research subagents are read-only with respect to `docs/`, implementation, dependencies, data, infrastructure, runtime state, and external systems.
 - Select only research lanes needed by current scope and risk; do not launch a fixed team for every project. Candidate lanes are: structure/dependencies; observed behavior/requirements; tests/quality; architecture/data/trust/integrations; and delivery/operations. Merge or omit lanes for small projects. A low-risk, tightly bounded orientation may use one principal-only lane when the approved question does not benefit from independent parallel evidence.
 - Give each research subagent one disjoint evidence responsibility, bounded paths, explicit exclusions, the shared snapshot/project-unit IDs, sensitive-data policy, evidence schema, stopping condition, and one read-only next action. Permit path overlap only when two named questions genuinely require independent evidence, and record the reason.
-- Keep research contexts clean: do not send another subagent's conclusions, prior reports, unneeded conversation, speculative hypotheses, or canonical-generation instructions. Every prompt explicitly says: do not load or apply `existing-project-onboarding`; do not write canonical documentation; persist only evidence in the assigned discovery artifact and return its canonical handoff. Each discovery lane receives its own exact openspec/changes/<change-slug>/discovery.md path so concurrent lanes cannot overwrite one another. Each subagent must classify findings independently and must not infer product intent. The principal rejects any result that violates these boundaries.
-- Every research delegation must state only the seven compact dynamic fields: `Goal`; `Known context and missing facts`; `Scope, paths, and exclusions`; `Governing contracts and ready artifacts`; `Assigned skills`; `Expected output and evidence`; and `Blockers and next permitted action`. Stable attempt, authority, language, handoff, Code Research, and fallback rules remain in the `subagents/00-discovery.md` definition and assigned artifact-contract skill; send only change-specific values not already defined there. Use `None` explicitly and never fill missing context through unapproved investigation.
+- Keep research contexts clean: do not send another subagent's conclusions, prior reports, unneeded conversation, speculative hypotheses, or canonical-generation instructions. Every prompt explicitly says: do not load or apply `existing-project-onboarding`; do not write canonical documentation; persist only evidence in the assigned discovery artifact and return its canonical handoff. Each concurrent discovery lane receives its own exact `openspec/changes/<change-slug>/discovery-<topic>.md` path and disjoint `EVID-###` range inside the change folder (or a single `discovery.md` when only one lane runs) so lanes cannot overwrite one another. Each subagent must classify findings independently and must not infer product intent. The principal rejects any result that violates these boundaries.
+- Every research delegation must state only the seven compact dynamic fields: `Goal`; `Known context and missing facts`; `Scope, paths, and exclusions`; `Governing contracts and ready artifacts`; `Assigned skills`; `Expected output and evidence`; and `Blockers and next permitted action`. Stable attempt, authority, language, handoff, local-discovery, and fallback rules remain in the `subagents/00-discovery.md` definition and assigned artifact-contract skill; send only change-specific values not already defined there. Use `None` explicitly and never fill missing context through unapproved investigation.
 - Require every research result to return snapshot/project-unit IDs, evidence records and exact locators, classification, confidence, completeness boundary, freshness, sensitivity/redaction status, conflicts, unknowns, excluded-evidence dependencies, checks performed, and one next action. Bare summaries are not evidence.
 - Do not expose one lane's result to another while independent research is running. After collection, sort records by snapshot ID, project-unit ID, canonical source locator, evidence classification, and lane ID before assigning evidence IDs. For deduplication only, normalize claim text to Unicode NFC; treat exactly U+0009 TAB, U+000A LF, U+000B VT, U+000C FF, U+000D CR, and U+0020 SPACE as ASCII whitespace; trim outer occurrences and collapse each internal run of those code points to one U+0020 SPACE; preserve case, punctuation, identifiers, every other code point, and classification; normalize the locator set by exact-string deduplication and UTF-8 byte-order sorting. Deduplicate only when normalized claim text, classification, and locator set match. Never paraphrase or infer semantic equivalence; preserve incompatible claims as `CONFLICT`. Arrival order never determines IDs, precedence, or conflict resolution. Source authority may be recorded but never silently resolves conflicting product intent. The principal may create a non-authoritative near-duplicate review cluster to reduce reviewer effort, but clustered records keep their original IDs and never merge or resolve claims automatically.
 - Reject or rerun only the affected lane when its snapshot identity, scope, provenance, or sensitive-data handling is invalid. Do not make all lanes rescan unchanged evidence.
@@ -136,22 +129,7 @@ docs/00-discovery/05-existing-project/
 
 ## Output Contract
 
-Return:
-
-- Skills applied: `existing-project-onboarding`, `startup-documentation`, `anti-overengineering`, and every canonical owner skill actually used.
-- Approved scan root, product/documentation boundary, depth, included/excluded paths, optional evidence sources, sensitive-data policy, language, and generation timing.
-- Research lanes delegated by the principal, bounded responsibilities, deterministic consolidation order, snapshot identity/procedure, attempt and fallback evidence, and checks performed; canonical documents written by subagents: `None`.
-- Evidence catalog files created under `docs/00-discovery/05-existing-project/` after principal consolidation.
-- Languages, frameworks, tools, architectures, and layouts observed without making any one of them mandatory.
-- `AS_IS` findings by classification, named completeness boundary, snapshot/project-unit IDs, freshness, and redaction status.
-- Grouped user questions and approved `TO_BE` decisions.
-- Canonical documents generated by each owner skill.
-- Coverage matrix with `CREATED | NOT_APPLICABLE | BLOCKED | PENDING_REVIEW` statuses and separate freshness.
-- Cross-lane conflicts, unknowns, legacy behavior, and partial implementations still requiring principal or user decisions.
-- Raw sensitive values persisted in lifecycle documentation: `None`; suspected exposure handled through sanitized metadata and safe escalation.
-- Implementation, dependency, data, infrastructure, runtime, or external-system changes performed: `None`.
-- Validation executed.
-- One next permitted action, or `None`.
+Respond concisely without a separate skill-use header: summarize the approved scan boundary and snapshot ID, delegated research lanes, evidence catalog and canonical documents created or updated, coverage/freshness status, unresolved conflicts/unknowns/questions requiring user decision, validation run, and one next permitted action (or `None`).
 
 ## References
 
@@ -166,4 +144,4 @@ Return:
 - `~/.pi/agent/skills/project-documentation/references/owners/delivery-planning.md` — delivery model, roadmap, increment, sprint, and Definition of Done owner.
 - `~/.pi/agent/skills/project-documentation/references/owners/product-validation.md` — measurement, experiment, and learning-decision owner.
 - `~/.pi/agent/skills/anti-overengineering/SKILL.md` — mandatory scope, evidence, simplicity, and decision controls.
-- `~/.pi/agent/AGENTS.md` — canonical consent, proportional access, Code Research, and workflow boundaries.
+- `~/.pi/agent/AGENTS.md` — canonical consent, proportional access, local discovery, and workflow boundaries.

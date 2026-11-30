@@ -4,14 +4,7 @@ description: "guide evidence-based discovery for a new app, startup idea, or pro
 license: Apache-2.0
 metadata:
   author: j0k3r
-  version: "1.1"
-registry:
-  category: "product"
-  domains: "product-discovery, startup-inception, customer-evidence, assumption-testing"
-  paths: "docs/00-discovery/00-opportunity.md, docs/00-discovery/01-users-and-stakeholders.md, docs/00-discovery/02-evidence/**/*.md, docs/00-discovery/03-assumptions/**/*.md, docs/00-discovery/04-product-direction.md"
-  keywords: "product discovery, problem discovery, startup idea, new app idea, new software application, create an app, validate idea, validate startup idea, define product problem, unclear problem, identify users, early product idea, customer evidence, assumption mapping"
-  related: "project-documentation, anti-overengineering"
-  priority: 92
+  version: "1.2"
 ---
 
 # Product Discovery
@@ -93,19 +86,7 @@ docs/00-discovery/
 
 ## Output Contract
 
-Return:
-
-- Skills applied: `product-discovery`, `startup-documentation`, and `anti-overengineering`.
-- Decision the discovery work informs.
-- Documents created or updated under `docs/00-discovery/`.
-- User decisions requested and resolved.
-- Confirmed evidence, supported evidence, inferences, assumptions, and unknowns kept distinct.
-- Research boundary and evidence limitations.
-- Explicit non-goals.
-- Phase/stage terminology disposition: current product/app scope, future extension/exclusion, delivery sequencing, unknown, or `None`.
-- Outcome: investigate further, propose a provisional direction, proceed to product definition after explicit approval, pivot, pause, or stop; final authority remains with the user.
-- Validation executed.
-- One next permitted action.
+Respond concisely without a separate skill-use header: state the document(s) created or updated under `docs/00-discovery/`, decision informed, key evidence/assumptions/unknowns, open user decisions or recommended direction, validation run, and one next permitted action.
 
 ## References
 

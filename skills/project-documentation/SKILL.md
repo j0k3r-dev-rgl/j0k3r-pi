@@ -77,14 +77,7 @@ It does not own:
 
 ## Output Contract
 
-Return:
-
-- Skill applied: `project-documentation`.
-- Selected owner module and why.
-- Other owner modules deliberately not loaded.
-- Documentation path or decision being routed.
-- Whether implementation workflow routing is required next.
-- Blockers or user-owned decisions, or `None`.
+Respond concisely without a separate skill-use header: state the selected owner module, target documentation path or decision routed, whether implementation workflow routing is needed next, and any open user decisions or blockers.
 
 ## References
 

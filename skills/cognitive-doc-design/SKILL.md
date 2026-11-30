@@ -16,16 +16,6 @@ registry:
 
 # Cognitive Doc Design
 
-Field conventions:
-
-- `category`: short grouping such as `base`, `transversal`, `workflow`, `quality`, `security`, or `runtime`.
-- `domains`: stable domain tags used for routing.
-- `paths`: glob-like project paths that should activate this skill.
-- `keywords`: user/request/code keywords that should activate this skill.
-- `phases`: phases where this skill is usually useful: `explore`, `proposal`, `spec`, `design`, `task`, `apply`, `verify`, `archive`.
-- `related`: skills that should be considered when this skill is active.
-- `priority`: routing priority from 0 to 100. Higher means consider earlier when multiple skills match.
-
 ## Activation Contract
 
 Use this skill when creating or revising documentation that readers must understand quickly, retain, follow, or verify. Typical surfaces include PR descriptions, review notes, contributor guides, maintainer guides, READMEs, RFCs, ADRs, architecture documents, workflows, and onboarding material.
@@ -109,14 +99,7 @@ gh pr view <PR_NUMBER> --json additions,deletions,changedFiles
 
 ## Output Contract
 
-Return:
-
-- Skill applied: `cognitive-doc-design`.
-- Intended audience and outcome.
-- Structure or cognitive-load improvements made.
-- Repository template followed, or confirmation that none applied.
-- Meaning, policy, or scope questions that remain unresolved.
-- Validation performed, or why it was not applicable.
+Deliver the revised document directly in the normal response format without appending a separate skill-use header. Concisely mention any repository template applied, unresolved meaning/scope questions, and validation performed when relevant.
 
 ## References
 

@@ -9,16 +9,6 @@ metadata:
 
 # Websearch Configuration
 
-Field conventions:
-
-- `category`: short grouping such as `base`, `transversal`, `workflow`, `quality`, `security`, or `runtime`.
-- `domains`: stable domain tags used for routing.
-- `paths`: glob-like project paths that should route to this module.
-- `keywords`: configuration-only setup terms, config paths, provider configuration terms, and environment variable names that should route to this module.
-- `phases`: keep empty for configuration-only skills so phase routing alone does not load them.
-- `related`: configuration-adjacent skills only; do not add usage, implementation, or workflow skills.
-- `priority`: routing priority from 0 to 100. Keep below workflow-router skills and above generic extension/config help.
-
 ## Activation Contract
 
 Use this module only when the user asks how to configure, enable, reload, or troubleshoot configuration for the Pi `websearch` extension, especially questions like:
@@ -103,18 +93,7 @@ Do not read this module for ordinary web search, individual websearch tool usage
 
 ## Output Contract
 
-Return:
-
-- Configuration module applied: `websearch-configuration`.
-- Whether the default configuration needs required setup: normally "none".
-- Global config path, repo-root equivalent when applicable, effective GitHub provider behavior, timeout, and retry behavior.
-- Optional environment variables/auth setup relevant to the selected provider or feature, explicitly noting when no variable is required.
-- Reload/restart advice when config was just changed.
-- Config validation executed, or why it was not needed.
-- Whether docs/source inspection was intentionally skipped for a direct configuration answer.
-- Risks or follow-ups, especially quota limits, missing `gh` auth, invalid config, audit failures, or runtime drift.
-
-Do not include a catalog of individual websearch tools or their parameters.
+Respond concisely without a separate module header: state whether any setup is required, config path and effective GitHub/timeout/retry settings, relevant optional env vars (never secrets), validation run, and `/reload` advice when changed. Do not dump a catalog of individual websearch tools or parameters.
 
 ## References
 

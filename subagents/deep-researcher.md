@@ -1,6 +1,7 @@
 ---
 name: deep-researcher
 description: performs bounded deep research across official docs, web, GitHub, discussions, academic sources, and YouTube, then writes an evidence-backed report.md and sources.md
+effort: high
 tools:
   - read
   - write
@@ -30,7 +31,6 @@ tools:
   - memory_get
   - memory_save
   - codegraph_status
-  - codegraph_sync
   - codegraph_explore
   - codegraph_node
   - codegraph_impact

@@ -9,16 +9,6 @@ metadata:
 
 # API Tools Configuration
 
-Field conventions:
-
-- `category`: short grouping such as `base`, `transversal`, `workflow`, `quality`, `security`, or `runtime`.
-- `domains`: stable domain tags used for routing.
-- `paths`: configuration paths or docs that should route to this module.
-- `keywords`: configuration-only phrases and field names that should route to this module.
-- `phases`: keep empty for configuration-only skills so phase routing alone does not load it.
-- `related`: configuration-adjacent skills only; do not add implementation or workflow skills for normal config help.
-- `priority`: route similarly to other extension configuration skills.
-
 ## Activation Contract
 
 Use this module only when the user asks how to configure, enable, troubleshoot, or explain the Pi API Tools Extension configuration, especially project-local `.pi/api.json`, localhost REST/GraphQL endpoints, login credentials, `access_token` persistence, `use_token` request behavior, or safe readiness checks.
@@ -98,15 +88,7 @@ Configuration field notes:
 
 ## Output Contract
 
-Return:
-
-- Configuration module applied: `api-tools-configuration`.
-- Config path reviewed or changed.
-- Enablement, endpoint, auth mode, and token-handling guidance.
-- Secret handling confirmation.
-- Readiness/status validation executed, or why it was not run.
-- Required `/reload` or restart note.
-- Any open decisions such as login response shape, public/private endpoint token usage, or Git ignore status.
+Respond concisely without a separate module header: state the config path reviewed or changed, enablement/auth/endpoint summary, secret-handling boundary, readiness validation run, `/reload` requirement, and any open user decisions.
 
 ## References
 

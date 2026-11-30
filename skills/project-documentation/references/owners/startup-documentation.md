@@ -108,18 +108,7 @@ Stop and ask before:
 
 ## Output Contract
 
-Return:
-
-- Skills applied: `startup-documentation`, `anti-overengineering`, and the selected domain skill.
-- Current lifecycle group and canonical document path.
-- Decision or question documented.
-- User decisions requested and resolved, or `None`.
-- Evidence, inference, assumptions, and unknowns kept distinct.
-- Phase/stage terminology disposition: product part, future extension/exclusion, delivery sequencing, or `None`.
-- Documents created or updated; empty, speculative, or phase-scaffold documents created: `None`.
-- Trace links and materially affected descendants.
-- Validation executed.
-- One next permitted action, or `None`.
+Respond concisely without a separate skill-use header: state the lifecycle group and canonical document path(s) created or updated, decisions resolved or still open, key trace links, structural validation run, and one next permitted action (or `None`).
 
 ## References
 

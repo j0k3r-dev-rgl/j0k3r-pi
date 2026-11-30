@@ -25,11 +25,13 @@ For non-trivial behavioral changes, risk-bearing bug fixes, or business logic/en
   2. Orchestrator (or declared `Integration` worker) runs `Integrated Validation` once against the joined code + tests.
   3. **If PASS** → proceed directly to candidate capture and independent `03-verify` (1 parallel wave total, zero ping-pong).
 - **Wave 2 — Bounded Remediation (ONLY if `Integrated Validation` fails; max 2 rounds)**:
+  - Before launching Wave 2, optionally capture a labeled baseline (e.g. `wave-2-round-1`) in `flow.json` so remediation deltas remain attributable.
   - Orchestrator triages failures against `plan.md`:
-    - **Code defects** → relaunch `02-apply` (`Writable:` `src/**` only, `tests/**` strictly **READ-ONLY**, now permitted to run the test command to iterate code to GREEN).
+    - **Code defects** → relaunch `02-apply` (`Writable:` `src/**` only, `tests/**` strictly **READ-ONLY**, now permitted to run the test command to iterate code to GREEN). The existing explicit apply authorization covers Wave 2 remediation within unchanged scope when the prompt cites the failed `Integrated Validation` command/output and current `plan.md`.
     - **Confirmed test defect contradicting `plan.md`** → relaunch `02-test-author` (`Writable:` `tests/**` only) with the exact surgical fix; if both code and test have disjoint confirmed defects, both may run in parallel in Wave 2.
     - **Ambiguous AC or `TEST_DISPUTE` raised by `02-apply`** → pause affected work and ask the user; never let `02-apply` edit tests or weaken assertions.
-  - Recheck `workflow_check({ change_dir, phase: "surface" })` and `Integrated Validation` after remediation. If still failing after **2 remediation rounds**, trip the Circuit Breaker and report the unresolved failures to the user.
+  - Preserve **every** Wave 1 and Wave 2 runtime task/session identity inside `apply-UNIT-IMPL.md` / `apply-UNIT-TESTS.md` (append remediation outcomes instead of erasing Wave 1 executor provenance) and pass all unique Wave 1 + Wave 2 executor IDs in `workflow_record action="candidate"`.
+  - Recheck `workflow_check({ change_dir, phase: "surface" })` (against the pre-Wave-1 baseline for the full candidate deliverable list, plus any Wave 2 baseline for remediation attribution) and rerun `Integrated Validation`. If still failing after **2 remediation rounds**, trip the Circuit Breaker and report the unresolved failures to the user.
 - **Simple / trivial / mechanical / doc-only changes**: keep classic single-worker `02-apply` (do not force a dual-track split where overhead exceeds value).
 
 Plan disjoint concurrent write surfaces, necessary read access and isolated validation resources. Prefer directory roots; use multiple roots or exact files when existing sibling modules share a directory. Exact-file ownership is a concurrency boundary, not a requirement to predict every implementation file. Shared schemas, generated outputs, lockfiles, barrels and test setup have one owner; finish required shared writes before fan-out. Independent checks must not compete over ports, databases, fixtures or caches.
@@ -46,7 +48,7 @@ New/changed contract files are candidate deliverables. Unchanged read-only contr
 
 ## Optional staged apply syntax
 
-Simple independent changes retain Parallel Units alone. When actual preparation or integration implementation is needed, add Apply Sequence. It requires at least two units; each MINI belongs exactly once to Preparation, one unit, or Integration. Use None for an absent stage. This is a bounded three-part sequence, not a general task scheduler.
+Simple independent changes retain Parallel Units alone. When actual preparation or integration implementation is needed, add Apply Sequence. It requires at least two units; each MINI belongs once to Preparation, one unit, or Integration, **except in Dual-Track Parallel TDD**, where behavioral MINIs may be shared exclusively between a matching test/implementation pair (`UNIT-TESTS` and `UNIT-IMPL`, or matching suffixed pairs `UNIT-TESTS-<SUFFIX>` and `UNIT-IMPL-<SUFFIX>`) with strictly disjoint `Writable:` roots. Use None for an absent stage. This is a bounded three-part sequence, not a general task scheduler.
 
 ```text
 ## Apply Sequence
@@ -68,7 +70,7 @@ Simple independent changes retain Parallel Units alone. When actual preparation 
 
 Paths/commands here are examples, never executable authority. Separate multiple unit surfaces with exactly ` ; `. Unit surfaces may be directory roots ending in /** or exact files, inside Execution Scope Writable Paths. Concurrent surfaces may not overlap, including exact files under another unit's directory. Preparation depends only on preparation; a unit may depend on preparation and itself, never another unit or integration; integration may depend on all earlier work or itself, subject to acyclic MINI dependencies.
 
-Integrated Validation names the owner and concrete command permitted by Allowed Bash. It is required with Apply Sequence; new plans with parallel units alone also specify it. Without integration implementation, the orchestrator runs the integrated command after fan-in. A sequential plan needs no empty sequence, unit or contract sections.
+Integrated Validation names the owner and concrete command permitted by Allowed Bash. It is required with Apply Sequence and Dual-Track Parallel TDD; new plans with parallel units alone also specify it. Without integration implementation, the orchestrator runs the integrated command after fan-in. A sequential plan needs no empty sequence, unit or contract sections.
 
 ## Execute and join
 

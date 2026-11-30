@@ -159,14 +159,14 @@ Subagents use `subagent_run` for `run`, `continue`, and live `message` operation
 | Path | Purpose |
 |---|---|
 | [`AGENTS.md`](AGENTS.md) | Authorization, workflow routing, safety, validation, memory, and Git rules. |
-| [`skills/`](skills/) | 14 skills: workflow owners (`workflow-triage`, `work-workflow`, `subagent-artifact-contracts`), guardrails (`anti-overengineering`, `tdd`), routers (`project-documentation`, `pi-configuration`), and domain/authoring skills (`domain-driven-design`, `pi-extension-authoring`, `skill-authoring`, `tech-intel-briefing`, `cognitive-doc-design`, `comment-writer`, `typesafe-ai`). Also includes `skills/work-workflow/scripts/flow-check.mjs`. |
-| [`subagents/`](subagents/) | `00-discovery`, `01-planning`, `02-apply`, `02-test-author`, `03-verify`, `deep-researcher`, and `news-researcher`. |
+| [`skills/`](skills/) | 12 skills: workflow owners (`workflow-triage`, `work-workflow`, `subagent-artifact-contracts`), guardrails (`anti-overengineering`, `tdd`), routers (`project-documentation`, `pi-configuration`), and domain/authoring skills (`domain-driven-design`, `pi-extension-authoring`, `skill-authoring`, `cognitive-doc-design`, `comment-writer`). Also includes `skills/work-workflow/scripts/flow-check.mjs`. |
+| [`subagents/`](subagents/) | `00-discovery`, `01-planning`, `02-apply`, `02-test-author`, `03-verify`, and `deep-researcher`. |
 | [`extensions/`](extensions/) | 24 extension directories (with package-local dependencies/tests and READMEs) plus 2 tracked standalone hooks. |
 | [`themes/`](themes/) | Theme resources, including `arch-electric`. |
 | [`docs/`](docs/) | [Keyboard reference](docs/keyboard-shortcuts.md), [workflow regression guidance](docs/pi-workflow-regression-scenarios.md), and historical audit notes (`docs/orchestrator-subagents-skills-audit.md`). |
 | [`images/`](images/) | Interface previews and recordings. |
 
-Broad topics use a router rather than loading every skill/module: [`project-documentation`](skills/project-documentation/SKILL.md) selects the relevant documentation owner, and [`pi-configuration`](skills/pi-configuration/SKILL.md) selects the configuration module. [`subagent-artifact-contracts`](skills/subagent-artifact-contracts/SKILL.md) owns delegated artifacts, and [`tech-intel-briefing`](skills/tech-intel-briefing/SKILL.md) coordinates `news-researcher`. The included [`typesafe-ai`](skills/typesafe-ai/SKILL.md) is a standalone guidance skill; the retired TypeSafe extension and its legacy tool entries have been removed.
+Broad topics use a router rather than loading every skill/module: [`project-documentation`](skills/project-documentation/SKILL.md) selects the relevant documentation owner, and [`pi-configuration`](skills/pi-configuration/SKILL.md) selects the configuration module. [`subagent-artifact-contracts`](skills/subagent-artifact-contracts/SKILL.md) owns delegated artifacts.
 
 <a id="extensions"></a>
 
@@ -384,16 +384,16 @@ El [README de TTS](extensions/google-tts/README.md) contiene el receptor, `Remot
 | Ruta | Contenido |
 |---|---|
 | [`AGENTS.md`](AGENTS.md) | Autorización, routing, seguridad, validación, memoria y Git. |
-| [`skills/`](skills/) | 14 skills: owners de workflow (`workflow-triage`, `work-workflow`, `subagent-artifact-contracts`), guardrails (`anti-overengineering`, `tdd`), routers (`project-documentation`, `pi-configuration`) y skills de dominio/autoría (`domain-driven-design`, `pi-extension-authoring`, `skill-authoring`, `tech-intel-briefing`, `cognitive-doc-design`, `comment-writer`, `typesafe-ai`). Incluye `skills/work-workflow/scripts/flow-check.mjs`. |
-| [`subagents/`](subagents/) | Discovery, planificación, implementación, autoría de tests (`02-test-author`), verificación, investigación y noticias. |
+| [`skills/`](skills/) | 12 skills: owners de workflow (`workflow-triage`, `work-workflow`, `subagent-artifact-contracts`), guardrails (`anti-overengineering`, `tdd`), routers (`project-documentation`, `pi-configuration`) y skills de dominio/autoría (`domain-driven-design`, `pi-extension-authoring`, `skill-authoring`, `cognitive-doc-design`, `comment-writer`). Incluye `skills/work-workflow/scripts/flow-check.mjs`. |
+| [`subagents/`](subagents/) | Discovery, planificación, implementación, autoría de tests (`02-test-author`), verificación e investigación (`deep-researcher`). |
 | [`extensions/`](extensions/) | 24 carpetas de extensión (con dependencias/tests propios y READMEs) más 2 hooks standalone versionados. |
 | [`themes/`](themes/) | Temas, incluido `arch-electric`. |
 | [`docs/`](docs/) | [Atajos](docs/keyboard-shortcuts.md), [regresiones de workflow](docs/pi-workflow-regression-scenarios.md) y notas históricas (`docs/orchestrator-subagents-skills-audit.md`). |
 | [`images/`](images/) | Capturas y grabaciones de la interfaz. |
 
-Consulta el [catálogo único de extensiones](#extensions), con enlaces a las 24 guías y los hooks standalone (`current-date-context.ts`, `cliproxyapi-dynamic-provider.ts`). La antigua extensión TypeSafe y sus referencias legacy ya fueron retiradas; la skill [`typesafe-ai`](skills/typesafe-ai/SKILL.md) permanece como orientación independiente.
+Consulta el [catálogo único de extensiones](#extensions), con enlaces a las 24 guías y los hooks standalone (`current-date-context.ts`, `cliproxyapi-dynamic-provider.ts`).
 
-Las familias amplias usan routers: [`project-documentation`](skills/project-documentation/SKILL.md) selecciona el owner documental pertinente y [`pi-configuration`](skills/pi-configuration/SKILL.md) el módulo de configuración. [`subagent-artifact-contracts`](skills/subagent-artifact-contracts/SKILL.md) define los artefactos de delegación y [`tech-intel-briefing`](skills/tech-intel-briefing/SKILL.md) coordina `news-researcher`.
+Las familias amplias usan routers: [`project-documentation`](skills/project-documentation/SKILL.md) selecciona el owner documental pertinente y [`pi-configuration`](skills/pi-configuration/SKILL.md) el módulo de configuración. [`subagent-artifact-contracts`](skills/subagent-artifact-contracts/SKILL.md) define los artefactos de delegación.
 
 ### Validación y actualizaciones
 

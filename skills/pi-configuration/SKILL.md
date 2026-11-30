@@ -1,15 +1,15 @@
 ---
 name: pi-configuration
-description: "Use when the user asks to configure, enable, review, or troubleshoot Pi or extension configuration: API Tools, Code Research, Context7, Skill Registry, Websearch, Workspace Services, Subagents global/project settings, orchestrator-supervisor model allocation and orchestrator fallback, reload/restart behavior, credentials, tokens, or local .pi config files. Routes to one internal module only; configuration topics are not separate skills."
+description: "Use when the user asks to configure, enable, review, or troubleshoot Pi or extension configuration: Tools Manager (.pi/extensions.json), Workflow Check, CodeGraph, Persistent Memory, Google/Gemini TTS, API Tools, Context7, Skill Registry, Websearch, Workspace Services, Subagents global/project settings, orchestrator-supervisor model allocation and orchestrator fallback, reload/restart behavior, credentials, tokens, or local .pi config files. Routes to one internal module only; configuration topics are not separate skills."
 license: Apache-2.0
 metadata:
   author: j0k3r
-  version: "1.3"
+  version: "1.4"
 registry:
   category: "runtime"
   domains: "pi-configuration, extension-configuration, local-config, agent-config, subagents-configuration"
-  paths: ".pi/api.json, .pi/context7.json, .pi/skill-registry.config.json, .pi/workspace-services.json, websearch.json, ~/.pi/agent/websearch.json, .pi/subagents.json, subagents.json, ~/.pi/agent/subagents.json, .pi/agents/**/*.md, .pi/subagents/**/*.md, agents/**/*.md, subagents/**/*.md, ~/.pi/agent/agents/**/*.md, ~/.pi/agent/subagents/**/*.md"
-  keywords: "configure pi, pi configuration, extension configuration, configure extension, api tools configuration, .pi/api.json, context7 configuration, .pi/context7.json, skill registry configuration, .pi/skill-registry.config.json, websearch configuration, websearch.json, workspace services configuration, .pi/workspace-services.json, reload pi, restart pi after config, credentials config, token config, subagents configuration, configure subagents, subagent config, subagents.json, supervisor model allocation, orchestrator-supervisor configuration, orchestrator model fallback, global subagents config, project subagents config, tool allowlist configuration, continuation enablement, configurar subagents, configurar subagentes, configuracion subagents, configuración subagents, configuracion subagentes, configuración subagentes, configurar pi, configurar extension, configuracion de pi, configuracion de extension"
+  paths: ".pi/extensions.json, .pi/memory.json, .pi/api.json, .pi/context7.json, .pi/skill-registry.config.json, .pi/workspace-services.json, websearch.json, ~/.pi/agent/websearch.json, .pi/subagents.json, subagents.json, ~/.pi/agent/subagents.json, google-tts/settings.json, ~/.pi/agent/google-tts/settings.json, extensions/google-tts/.env.example, .pi/agents/**/*.md, .pi/subagents/**/*.md, agents/**/*.md, subagents/**/*.md, ~/.pi/agent/agents/**/*.md, ~/.pi/agent/subagents/**/*.md"
+  keywords: "configure pi, pi configuration, extension configuration, configure extension, tools manager, .pi/extensions.json, /extension, /launcher, workflow-check configuration, configure workflow-check, codegraph configuration, configure codegraph, persistent memory configuration, configure persistent memory, .pi/memory.json, E5 embeddings, google-tts configuration, configure google-tts, /tts config, gemini tts credentials, api tools configuration, .pi/api.json, context7 configuration, .pi/context7.json, skill registry configuration, .pi/skill-registry.config.json, websearch configuration, websearch.json, workspace services configuration, .pi/workspace-services.json, reload pi, restart pi after config, credentials config, token config, subagents configuration, configure subagents, subagent config, subagents.json, supervisor model allocation, orchestrator-supervisor configuration, orchestrator model fallback, global subagents config, project subagents config, tool allowlist configuration, continuation enablement, configurar subagents, configurar subagentes, configuracion subagents, configuración subagents, configuracion subagentes, configuración subagentes, configurar pi, configurar extension, configuracion de pi, configuracion de extension, configurar tts, configurar memoria, configurar codegraph, configurar workflow-check"
   related: "anti-overengineering"
   priority: 95
 ---
@@ -55,9 +55,14 @@ It does not own:
 
 | User intent or path | Internal module to read next |
 |---|---|
+| Workspace extension toggles, `.pi/extensions.json`, `/extension`, `/launcher`, `Open Pi` / `Open minimal` / `Open full` | `references/modules/tools-manager-configuration.md` |
+| Planned Workflow gates, `workflow_check` / `workflow_record` opt-in and deferred-tool activation | `references/modules/workflow-check-configuration.md` |
+| CodeGraph opt-in, `.codegraph/` lifecycle (`codegraph_manage`), and CLI/readiness checks | `references/modules/codegraph-configuration.md` |
+| Persistent Memory activation, `.pi/memory.json` project identity, `~/.memory/memories.db`, E5 embeddings (`BASE_URL_EMBEDING`) | `references/modules/persistent-memory-configuration.md` |
+| Gemini TTS opt-in (`google-tts`), `/tts config`, `google-tts/settings.json`, Vertex AI credentials `.env`, remote audio forwarding | `references/modules/google-tts-configuration.md` |
 | REST/GraphQL local API tools, `.pi/api.json`, login auth, persisted API token behavior | `references/modules/api-tools-configuration.md` |
 | Context7 docs lookup config, cache/defaults, `.pi/context7.json`, `CONTEXT7_API_KEY` readiness | `references/modules/context7-configuration.md` |
-| Skill Registry opt-in, `.pi/skill-registry.config.json`, generated registry cache behavior | `references/modules/skill-registry-configuration.md` |
+| Skill Registry opt-in (`.pi/extensions.json` + legacy `.pi/skill-registry.config.json`), generated registry cache behavior | `references/modules/skill-registry-configuration.md` |
 | Websearch providers, `websearch.json`, GitHub provider mode, search credentials/env vars | `references/modules/websearch-configuration.md` |
 | Workspace Services, `.pi/workspace-services.json`, service commands, `env_file`, local service logs/state | `references/modules/workspace-services-configuration.md` |
 | Subagents global/project configuration, `subagents.json`, definition allowlists, execution/continuation settings, supervisor model allocation, its global/project scope selection, and orchestrator fallback | `references/modules/subagents-configuration.md` |
@@ -74,18 +79,15 @@ It does not own:
 
 ## Output Contract
 
-Return:
-
-- Skill applied: `pi-configuration`.
-- Selected configuration module and why.
-- Other configuration modules deliberately not loaded.
-- Config path inspected or changed.
-- Secret handling confirmation.
-- Validation executed and reload/restart requirement.
-- Blockers or user-owned decisions, or `None`.
+Respond concisely in the user's language without appending a separate skill-use header. State the config path inspected or changed, effective behavior, secret-handling boundary when relevant, validation run, whether `/reload` or restart is required, and any open user decision.
 
 ## References
 
+- `references/modules/tools-manager-configuration.md` — `.pi/extensions.json` toggles and session launcher modes.
+- `references/modules/workflow-check-configuration.md` — `workflow_check` / `workflow_record` opt-in and deferred loading.
+- `references/modules/codegraph-configuration.md` — CodeGraph opt-in, CLI readiness, and confirmation-gated index operations.
+- `references/modules/persistent-memory-configuration.md` — Persistent Memory activation, `.pi/memory.json`, and E5 endpoint.
+- `references/modules/google-tts-configuration.md` — Gemini TTS opt-in, `/tts config`, private credentials, and remote audio.
 - `references/modules/api-tools-configuration.md` — API Tools project-local REST/GraphQL config.
 - `references/modules/context7-configuration.md` — Context7 lookup config.
 - `references/modules/skill-registry-configuration.md` — Skill Registry opt-in config.

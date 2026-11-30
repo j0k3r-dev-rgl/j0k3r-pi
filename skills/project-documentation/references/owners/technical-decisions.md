@@ -4,14 +4,7 @@ description: "evaluate and record one significant technical decision at a time u
 license: Apache-2.0
 metadata:
   author: j0k3r
-  version: "1.4"
-registry:
-  category: "domain"
-  domains: "architecture-decisions, technology-selection, dependency-evaluation, external-integrations"
-  paths: "docs/03-architecture/decisions/**/*.md, docs/03-architecture/integrations/**/*.md"
-  keywords: "architecture decision, architecture decision record, database decision, technical decision, technology selection, choose programming language, choose framework, evaluate library, evaluate integration, ADR, decision tecnica, elegir lenguaje, elegir framework, evaluar integracion"
-  related: "project-documentation, anti-overengineering"
-  priority: 93
+  version: "1.5"
 ---
 
 # Technical Decisions
@@ -88,18 +81,7 @@ docs/03-architecture/
 
 ## Output Contract
 
-Return:
-
-- Skills applied: `technical-decisions`, `startup-documentation`, and `anti-overengineering`; `architecture-definition` only when applicable architecture context was actually required and loaded.
-- Decision or integration record path and stable number.
-- Approved requirements, drivers, constraints, and any provisional delivery constraints used.
-- Viable alternatives and simplest baseline considered.
-- User-owned criteria, trade-offs, risk acceptance, and final decision.
-- Evidence/confidence and spike results, or `None`; authorized code scope and applicable change-type validation evidence when a spike changed code.
-- Consequences, operational burden, reversibility, applicable dependency/release integrity and security-response ownership, and revisit trigger.
-- Implementation, migration, procurement, external contact, and delivery performed: `None` unless separately authorized.
-- Validation executed.
-- One next permitted action.
+Respond concisely without a separate skill-use header: state the ADR or integration record path/number, traced drivers, simplest baseline and alternatives considered, user decision/trade-offs/revisit trigger, spike outcome if any, validation run, and one next permitted action.
 
 ## References
 

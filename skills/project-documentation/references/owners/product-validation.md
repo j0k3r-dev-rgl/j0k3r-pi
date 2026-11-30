@@ -4,14 +4,7 @@ description: "define and record evidence-based product validation plans and deci
 license: Apache-2.0
 metadata:
   author: j0k3r
-  version: "1.3"
-registry:
-  category: "product"
-  domains: "product-validation, experiments, product-metrics, learning-decisions"
-  paths: "docs/05-validation/**/*.md"
-  keywords: "product validation, validate product, measurement plan, MVP validation, validate MVP, product experiment, pre-requirement experiment, conformance validation, acceptance verification, learning decision, persevere, pivot, persevere or pivot, validar producto, medir MVP, experimento de producto, pivotar o continuar"
-  related: "project-documentation, anti-overengineering"
-  priority: 92
+  version: "1.4"
 ---
 
 # Product Validation
@@ -102,18 +95,7 @@ docs/05-validation/
 
 ## Output Contract
 
-Return:
-
-- Skills applied: `product-validation`, `startup-documentation`, and `anti-overengineering`.
-- Discovery opportunity/assumption/test hypothesis or product hypothesis/outcome, its provisional or canonical status, linked artifacts, and decision owner.
-- Measurement, experiment, learning-decision, or canonical change-request documents created or updated.
-- Predeclared signals, thresholds, guardrails, cohort, period, and cost/time boundary.
-- Evidence, confidence, confounders, limitations, assumptions, and unknowns.
-- User-approved outcome: `PERSEVERE | ITERATE | PIVOT | PAUSE | STOP`.
-- Canonical `CR-####` records and affected owners; duplicate change requests and silent upstream edits: `None`.
-- Unauthorized data collection, instrumentation implementation, scope expansion, and release performed: `None`.
-- Validation executed.
-- One next permitted action.
+Respond concisely without a separate skill-use header: state the validation document(s) created or updated under `docs/05-validation/`, linked hypothesis/IDs, predeclared criteria and evidence/limitations, user-approved outcome (`PERSEVERE | ITERATE | PIVOT | PAUSE | STOP`), any `CR-####` records routed, validation run, and one next permitted action.
 
 ## References
 

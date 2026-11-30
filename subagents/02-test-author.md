@@ -12,7 +12,6 @@ tools:
   - memory_search
   - memory_get
   - codegraph_status
-  - codegraph_sync
   - codegraph_explore
   - codegraph_node
   - codegraph_impact
@@ -79,7 +78,7 @@ Every behavioral `MINI-###` in scope MUST be covered across these 4 obligation c
 3. **Inspect existing test conventions**: Check existing owning test files, helpers, and fixtures inside allowed paths so new/updated tests reuse the repository's real framework and style without duplication.
 4. **Author or remediate tests**:
    - **Wave 1**: Create/update tests inside `UNIT-TESTS` `Writable:` covering all assigned `MINI-###` acceptance criteria + the 4-category obligation matrix above. Verify syntax/parse/types (when safe without colliding with `UNIT-IMPL`) and audit every test against the banned weak-oracle list.
-   - **Wave 2**: Apply only the orchestrator-authorized test fix(es) for confirmed contract/wiring errors; re-verify oracle strength.
+   - **Wave 2**: Apply only the orchestrator-authorized test fix(es) for confirmed contract/wiring errors; re-verify oracle strength and append Wave 2 outcome to `apply-UNIT-TESTS.md` while preserving Wave 1 + Wave 2 task/session identities.
 5. **Write compact summary**: Write `apply-UNIT-TESTS.md` using the `apply.md` template in `skills/subagent-artifact-contracts/SKILL.md`, listing exact created/modified test files, covered `MINI-###` items and obligation categories, syntax/oracle self-check results, and noting that full execution is pending `Integrated Validation` (in Wave 1).
 
 ## Artifact Contract & Handoff

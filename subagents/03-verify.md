@@ -13,7 +13,6 @@ tools:
   - memory_get
   - memory_save
   - codegraph_status
-  - codegraph_sync
   - codegraph_explore
   - codegraph_node
   - codegraph_impact
