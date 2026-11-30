@@ -60,12 +60,11 @@ It does not own:
 
 ## Output Contract
 
-Return:
+Integrate a concise summary directly into the normal task response or governing artifact without appending a separate skill-use header. Cover only what is relevant:
 
-- Skill applied: `example-project-skill`.
-- Surface and rules considered.
-- Related skills loaded or discarded.
-- Validation executed, or the concrete reason it was not run.
+- touched surface and key rules applied;
+- unresolved decisions or residual risks, if any; and
+- validation executed, or the concrete reason it was not run.
 
 ## References
 

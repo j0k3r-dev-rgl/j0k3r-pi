@@ -22,7 +22,6 @@ const requiredFiles = [
   'src/tools.ts',
   'src/types.ts',
   'src/ui.ts',
-  'skills/subagents-configuration/SKILL.md',
 ];
 
 const missing = requiredFiles.filter((relativePath) => {

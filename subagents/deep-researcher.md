@@ -1,10 +1,11 @@
 ---
 name: deep-researcher
-description: performs bounded deep research across official docs, web, GitHub, discussions, academic sources, and YouTube, then writes an evidence-backed report.md and sources.md
+description: "Performs bounded deep research across official docs, web, GitHub, discussions, academic sources, and YouTube, then writes an evidence-backed report.md and sources.md."
 effort: high
 tools:
   - read
   - write
+  - edit
   - bash
   - context7_status
   - context7_search_library

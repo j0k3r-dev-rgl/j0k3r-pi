@@ -22,6 +22,10 @@ Use this skill when creating or revising documentation that readers must underst
 
 Load it especially when a document feels long, dense, difficult to scan, or forces reviewers to reconstruct intent. For lifecycle architecture decisions and ADR paths, the canonical owner resolves first; use this skill only when the request explicitly asks to improve presentation or when the owner assigns it as supporting guidance. Do not load it for code-only changes, private scratch notes, or short conversational comments where `comment-writer` is the more specific skill.
 
+## Canonical Scope
+
+This skill owns presentation clarity, progressive disclosure, scannable structure, and review-readiness for long-form technical or product documentation. It does not own product/architecture decisions, canonical lifecycle document ownership (`project-documentation`), short collaboration replies (`comment-writer`), or software execution routing.
+
 ## Hard Rules
 
 - Lead with the decision, action, or outcome. Put supporting context afterward.

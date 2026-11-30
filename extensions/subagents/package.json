@@ -25,7 +25,6 @@
   "files": [
     "index.ts",
     "src",
-    "skills",
     "scripts/verify-package-files.mjs",
     ".releaserc.json",
     "README.md",
@@ -35,9 +34,6 @@
   "pi": {
     "extensions": [
       "./index.ts"
-    ],
-    "skills": [
-      "./skills"
     ]
   },
   "scripts": {

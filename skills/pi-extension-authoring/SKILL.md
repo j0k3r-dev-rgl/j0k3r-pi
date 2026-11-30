@@ -24,6 +24,10 @@ Load it for extension surfaces under project-local `.pi/extensions/`, global `~/
 
 Do not use it for Pi skills, subagent definitions, themes, or configuration-only changes that do not implement an extension. Use the corresponding domain skill instead. This skill defines extension architecture and runtime contracts; `workflow-triage` still owns route selection, and `tdd` exclusively owns the testing workflow.
 
+## Canonical Scope
+
+This skill owns Pi extension architecture, modular folder layout, runtime/lifecycle hooks, custom tool contracts, bounded/paginated model output, native collapsed/expanded TUI rendering, security boundaries, and package dependency independence. It does not own workflow routing (`workflow-triage`), test/regression methodology (`tdd`), Pi configuration-only edits (`pi-configuration`), or skill authoring (`skill-authoring`).
+
 ## Hard Rules
 
 ### Evidence and scope

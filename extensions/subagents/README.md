@@ -148,7 +148,7 @@ subagent_mode: background
 Lee únicamente el alcance asignado y documenta la evidencia.
 ```
 
-`tools` es una allowlist y acepta comodines sobre herramientas activas del padre; si se omite `tools:`, aplica `default_tools` (`['read', 'memory_context', 'memory_search', 'memory_get']`). Mezclar `tools:` inline separado por comas con lista YAML multilínea bloquea la carga de esa definición con advertencia. El frontmatter también acepta `model` y `effort` (o `thinking_level` / `thinkingLevel`). Las herramientas `subagent_*` están bloqueadas en las sesiones anidadas: los subagentes no pueden delegar entre sí. Las modificaciones Markdown se leen en la siguiente ejecución.
+`tools` es una allowlist y acepta comodines sobre herramientas activas del padre; si se omite `tools:`, aplica `default_tools` (`['read', 'memory_context', 'memory_search', 'memory_get']`). Mezclar `tools:` inline separado por comas con lista YAML multilínea bloquea la carga de esa definición con advertencia. El frontmatter también acepta `effort` (o `thinking_level` / `thinkingLevel`), que tiene precedencia sobre el esfuerzo asignado o heredado del orquestador (el campo legacy `model` en frontmatter se parsea por compatibilidad pero es inerte en runtime). Las herramientas `subagent_*` están bloqueadas en las sesiones anidadas: los subagentes no pueden delegar entre sí. Las modificaciones Markdown se leen en la siguiente ejecución.
 
 ## Configuración
 
@@ -158,9 +158,9 @@ La configuración de `.pi/subagents.json` del proyecto sobrescribe los campos pr
 |---|---|---|
 | `default_mode` | `"task"` | Modo cuando no lo especifican llamada o definición. |
 | `enable_continue` | `false` | Habilita únicamente `action: "continue"`; no bloquea `message`. |
-| `default_model` | *(heredado)* | Modelo por defecto (`"provider/id"` u objeto `ModelRef`) cuando no hay asignador ni modelo en frontmatter. |
-| `default_effort` | *(heredado)* | Nivel de esfuerzo por defecto (alias `default_thinking_level`, `thinkingLevel`). |
-| `model_profiles` | `{}` | Mapa por nombre de subagente con overrides `{ model, effort }`. |
+| `default_model` | *(legacy/inerte)* | Clave legacy parseada por compatibilidad, ignorada en runtime (la selección de modelo proviene del asignador en `/supervisor` o del orquestador padre). |
+| `default_effort` | *(legacy/inerte)* | Clave legacy parseada por compatibilidad, ignorada en runtime (precedencia: `effort` del frontmatter → asignador → orquestador padre). |
+| `model_profiles` | *(legacy/inerte)* | Clave legacy parseada por compatibilidad, ignorada en runtime; usar `/supervisor` → Subagents. |
 | `default_tools` | `["read", "memory_context", "memory_search", "memory_get"]` | Allowlist aplicada si un subagente omite `tools:`. |
 | `timeout_ms` | `1200000` | Tiempo máximo por tarea. |
 | `stall_timeout_ms` | `240000` | Límite de inactividad general. |

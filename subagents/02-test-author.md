@@ -31,7 +31,11 @@ Follow active `memory_*` tool guidelines (read-only). Use memory only when proje
 
 ## Required Input
 
-Require the 7 canonical delegation fields, plus exact change slug and `UNIT-ID` (`UNIT-TESTS` or `UNIT-TESTS-*`), user's explicit apply authorization, exact summary path (`apply-UNIT-TESTS.md`), authority paths (`plan.md`, `Project Contracts`, `parallel-apply.md`), scope-source path, assigned `SKILL.md` paths (`subagent-artifact-contracts`, `tdd`, project-local testing skills), and Wave mode (**Wave 1: Parallel Authoring** or **Wave 2: Targeted Test Remediation** with exact confirmed test/wiring defect(s)). Stop via Circuit Breaker on missing/contradictory inputs.
+Require the 7 canonical delegation fields, plus exact change slug and `UNIT-ID` (`UNIT-TESTS` or `UNIT-TESTS-*`), user's explicit apply authorization, exact summary path (`apply-UNIT-TESTS.md`), authority paths (`plan.md`, `Project Contracts`, `parallel-apply.md`), scope-source path, assigned `SKILL.md` paths (`subagent-artifact-contracts`, `tdd`, project-local testing skills), and Wave mode (**Wave 1: Parallel Authoring** or **Wave 2: Targeted Test Remediation** with exact confirmed test/wiring defect(s)).
+
+Prior explicit apply authorization remains valid for **Dual-Track Wave 2 targeted test remediation** within unchanged scope when the prompt cites the failed `Integrated Validation` output, the confirmed test/wiring defect or resolved `TEST_DISPUTE`, current `plan.md`, and bounded remediation round (max 2).
+
+Stop via Circuit Breaker on missing/contradictory inputs.
 
 ## Boundaries
 

@@ -15,8 +15,8 @@ describe('pi package manifest', () => {
   it('declares pi resources for install and gallery discovery', () => {
     expect(packageJson.pi).toMatchObject({
       extensions: ['./index.ts'],
-      skills: ['./skills'],
     });
+    expect(packageJson.pi.skills).toBeUndefined();
     expect(packageJson.description).toMatch(/subagents/i);
   });
 
@@ -36,12 +36,12 @@ describe('pi package manifest', () => {
     expect(packageJson.files).toEqual(expect.arrayContaining([
       'index.ts',
       'src',
-      'skills',
       'scripts/verify-package-files.mjs',
       '.releaserc.json',
       'README.md',
       'LICENSE',
     ]));
+    expect(packageJson.files).not.toContain('skills');
     expect(packageJson.files).not.toContain('node_modules');
     expect(packageJson.files).not.toContain('test');
   });

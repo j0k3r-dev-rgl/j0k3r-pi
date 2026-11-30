@@ -10,6 +10,8 @@ tools:
   - memory_context
   - memory_search
   - memory_get
+  - context7_search_library
+  - context7_get_context
   - context7_resolve_and_get_context
   - web_search
   - web_fetch

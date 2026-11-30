@@ -22,6 +22,10 @@ Use this skill whenever the requested output is a short collaboration comment an
 
 Use it after gathering enough technical evidence to make the comment accurate. Do not load it as a substitute for reviewing code, diagnosing an issue, or verifying a claim. For long-form guides, RFCs, architecture documents, or detailed PR descriptions, prefer `cognitive-doc-design`.
 
+## Canonical Scope
+
+This skill owns tone, conciseness, structure, and actionable phrasing for short human-facing collaboration comments and replies. It does not own technical code review, defect investigation, long-form documentation (`cognitive-doc-design`), or approval/policy decisions.
+
 ## Hard Rules
 
 - Start with the actionable point instead of recapping the entire PR or discussion.
