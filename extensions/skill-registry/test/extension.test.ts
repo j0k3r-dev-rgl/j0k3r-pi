@@ -173,4 +173,30 @@ describe('skill registry extension', () => {
       expect(commands).toEqual({});
     }, false);
   });
+
+  it('honors .pi/extensions.json skill-registry flag over legacy config', async () => {
+    await withTempCwd(async (cwd) => {
+      await writeFile(path.join(cwd, '.pi/extensions.json'), JSON.stringify({ 'skill-registry': true }), 'utf8');
+      const tools: any[] = [];
+      const commands: Record<string, any> = {};
+      skillRegistryExtension({
+        registerTool: vi.fn((tool: any) => tools.push(tool)),
+        registerCommand: vi.fn((name: string, command: any) => { commands[name] = command; }),
+      });
+      expect(tools.map((t) => t.name)).toEqual(['skill_registry_generate', 'skill_registry_resolve']);
+      expect(commands['skill-registry']).toBeTruthy();
+    }, false);
+
+    await withTempCwd(async (cwd) => {
+      await writeFile(path.join(cwd, '.pi/extensions.json'), JSON.stringify({ 'skill-registry': false }), 'utf8');
+      const tools: any[] = [];
+      const commands: Record<string, any> = {};
+      skillRegistryExtension({
+        registerTool: vi.fn((tool: any) => tools.push(tool)),
+        registerCommand: vi.fn((name: string, command: any) => { commands[name] = command; }),
+      });
+      expect(tools).toHaveLength(0);
+      expect(commands).toEqual({});
+    }, true);
+  });
 });

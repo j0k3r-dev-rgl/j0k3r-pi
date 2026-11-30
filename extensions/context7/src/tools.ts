@@ -431,8 +431,17 @@ async function executeResolveAndGet(params: unknown, signal: AbortSignal | undef
   }
 }
 
+const CONTEXT7_NAMESPACE = {
+  name: 'context7',
+  aliases: ['docs', 'library-docs'] as const,
+  description: 'Up-to-date package and framework documentation lookup via Context7.',
+};
+
 export function registerContext7Tools(pi: any, deps: RegisterContext7ToolsOptions = {}): void {
-  pi.registerTool({
+  const register = (tool: Record<string, unknown>) =>
+    pi.registerTool({ ...tool, exposure: 'deferred', namespace: CONTEXT7_NAMESPACE });
+
+  register({
     name: 'context7_status',
     label: 'Context7 Status',
     description: 'Report Context7 extension readiness without exposing secrets.',
@@ -457,7 +466,7 @@ export function registerContext7Tools(pi: any, deps: RegisterContext7ToolsOption
     },
   });
 
-  pi.registerTool({
+  register({
     name: 'context7_search_library',
     label: 'Context7 Search Library',
     description: 'Search Context7 libraries and return compact candidates.',
@@ -473,7 +482,7 @@ export function registerContext7Tools(pi: any, deps: RegisterContext7ToolsOption
     },
   });
 
-  pi.registerTool({
+  register({
     name: 'context7_get_context',
     label: 'Context7 Get Context',
     description: 'Fetch focused Context7 documentation for a known library ID.',
@@ -489,7 +498,7 @@ export function registerContext7Tools(pi: any, deps: RegisterContext7ToolsOption
     },
   });
 
-  pi.registerTool({
+  register({
     name: 'context7_resolve_and_get_context',
     label: 'Context7 Resolve And Get Context',
     description: 'Resolve a library and fetch focused Context7 documentation when unambiguous.',

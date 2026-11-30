@@ -1213,11 +1213,19 @@ async function runPlaylistGet(
   return buildSuccess(summarizePlaylist(playlist), playlist);
 }
 
+const YOUTUBE_NAMESPACE = {
+  name: 'youtube',
+  aliases: ['youtube-research', 'video'] as const,
+  description: 'YouTube video, channel, playlist search/metadata and transcript extraction via yt-dlp.',
+};
+
 export function registerYoutubeResearchTools(pi: any, deps: RegisterYoutubeResearchToolsDeps = {}): void {
   const checkRuntime = deps.checkRuntime ?? checkYtDlpRuntime;
   const createClient = deps.createClient ?? buildClient;
+  const register = (tool: Record<string, unknown>) =>
+    pi.registerTool({ ...tool, exposure: 'deferred', namespace: YOUTUBE_NAMESPACE });
 
-  pi.registerTool({
+  register({
     name: 'youtube_search',
     label: 'YouTube Search',
     description: 'Search videos, channels, and playlists on YouTube, with optional enriched video metadata for choosing what to inspect next.',
@@ -1242,7 +1250,7 @@ export function registerYoutubeResearchTools(pi: any, deps: RegisterYoutubeResea
     },
   });
 
-  pi.registerTool({
+  register({
     name: 'youtube_video_get',
     label: 'YouTube Video Details',
     description: 'Fetch detailed video metadata, description preview, caption signals, and optional bounded comments for one YouTube video.',
@@ -1267,7 +1275,7 @@ export function registerYoutubeResearchTools(pi: any, deps: RegisterYoutubeResea
     },
   });
 
-  pi.registerTool({
+  register({
     name: 'youtube_transcript_get',
     label: 'YouTube Transcript',
     description: 'Fetch transcript text for one YouTube video with explicit source modes and staged best-effort fallback semantics.',
@@ -1292,7 +1300,7 @@ export function registerYoutubeResearchTools(pi: any, deps: RegisterYoutubeResea
     },
   });
 
-  pi.registerTool({
+  register({
     name: 'youtube_channel_search',
     label: 'YouTube Channel Search',
     description: 'Search or inspect YouTube channels by query, channel ID, handle, or URL, with optional recent videos and playlists for recurring research sources.',
@@ -1316,7 +1324,7 @@ export function registerYoutubeResearchTools(pi: any, deps: RegisterYoutubeResea
     },
   });
 
-  pi.registerTool({
+  register({
     name: 'youtube_playlist_get',
     label: 'YouTube Playlist',
     description: 'Fetch rich YouTube playlist metadata with offset/limit pagination and optional enriched video entries by URL or playlist ID.',

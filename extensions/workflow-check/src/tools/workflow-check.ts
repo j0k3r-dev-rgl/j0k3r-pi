@@ -44,10 +44,18 @@ function formatSurfaceDiagnostic(status, validation) {
   return lines.join('\n');
 }
 
+const WORKFLOW_NAMESPACE = {
+  name: 'workflow',
+  aliases: ['openspec', 'planned-workflow'] as const,
+  description: 'Planned Workflow gates, continuity snapshots, Surface Check, receipts, and atomic archive.',
+};
+
 export function createWorkflowCheckTool() {
   return {
     name: 'workflow_check',
     label: 'Workflow Check',
+    exposure: 'deferred',
+    namespace: WORKFLOW_NAMESPACE,
     description: 'Read-only Planned Workflow gate and continuity/surface inspector. Checks the installed canonical validator, computes canonical continuity snapshots (phase="snapshot"), or attributes baseline-relative Surface Check deltas (phase="surface"). No shell commands, receipt writes, approvals, or repair. Outputs and diagnostics are losslessly paged at 4,000 characters/100 lines; use diagnostic_offset when next_offset is returned.',
     promptSnippet: 'Validate a Planned Workflow change, compute continuity snapshot, or run baseline-relative Surface Check using change_dir and phase',
     promptGuidelines: [

@@ -11,8 +11,7 @@ export function registerStatusTool(pi: ExtensionAPI) {
 		description: "Read CodeGraph index status and statistics for a project. This tool is read-only and never creates, updates, unlocks, or removes an index.",
 		promptSnippet: "Check whether a project's CodeGraph index exists and inspect its status",
 		promptGuidelines: [
-			"Use codegraph_status before CodeGraph exploration when index availability or freshness is unknown.",
-			"A codegraph_status result never authorizes index mutation; request explicit user authorization before any codegraph_manage action.",
+			"Use codegraph_status before CodeGraph exploration when index availability or freshness is unknown; a missing/stale index never authorizes codegraph_manage.",
 		],
 		parameters: Type.Object({
 			path: Type.Optional(Type.String({ minLength: 1, description: "Project path; defaults to Pi's current directory." })),

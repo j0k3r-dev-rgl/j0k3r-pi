@@ -590,11 +590,10 @@ export default function supervisor(pi: ExtensionAPI, overrides: SupervisorHostOv
 
   pi.registerTool({
     name: 'supervisor_rotate', label: 'Supervisor checkpoint and rotation',
-    description: 'Checkpoint and rotate the session immediately. Saves the continuity summary to persistent memory, verifies the readback and that all subagents are settled, then opens the fresh session at once. The fresh session always starts exactly one turn; continue_task picks its instruction. This is the only action needed at the rotation boundary: call it once and make no further tool calls.',
+    description: 'Save verified continuity summary to persistent memory, verify settled subagents, and immediately open a fresh session. Call once at rotation boundary with no other tool calls.',
     promptGuidelines: [
-      'At the measured 90% context boundary (or when the user asks to rotate), call supervisor_rotate exactly once with a concise 150–250-word continuity summary. That single call saves to persistent memory and opens the fresh session immediately; do not try to finish, verify or edit work first, and make no other tool calls in that turn.',
-      'Include active goal and exact user limits, completed/pending work and checks, task-file pointers (not file contents), environment state, and next authorized step. Clearly state completed, blocked, stopped or awaiting consent when applicable.',
-      'Set continue_task true only when there is unfinished work already authorized by the user: the fresh session always starts one turn, and with true that turn resumes that work immediately without waiting for a new human message; with false it reports the pending or blocked state and then waits. It grants no new authority.',
+      'At the measured 90% context boundary (or on user request), call supervisor_rotate once with a 150-250 word summary (goal/limits, done/pending work and checks, task-file pointers, env state, status, next authorized step) and make no other tool calls.',
+      'Set continue_task=true only for already-authorized unfinished work (resumes immediately in the fresh session, grants no new authority); false reports status and waits.',
     ],
     parameters: { type: 'object', additionalProperties: false, properties: {
       summary: { type: 'string', minLength: 1, maxLength: 12000 },

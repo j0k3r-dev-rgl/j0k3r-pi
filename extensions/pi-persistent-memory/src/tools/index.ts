@@ -104,6 +104,12 @@ export function createMemoryTools(lifecycle?: MemoryLifecycle): ToolDefinition[]
     memory_history: createToolRenderers('memory_history'),
   };
 
+  const memoryAdminNamespace = {
+    name: 'memory-admin',
+    aliases: ['memory_admin', 'memory-graph', 'memory-history'] as const,
+    description: 'Persistent memory deletion/recovery, knowledge graph entities/relations, and user prompt history search.',
+  };
+
   return [
     {
       name: 'memory_save',
@@ -146,6 +152,8 @@ export function createMemoryTools(lifecycle?: MemoryLifecycle): ToolDefinition[]
       label: 'Memory: Soft Delete',
       description: DELETE_TOOL_DESCRIPTION,
       promptGuidelines: MEMORY_TOOL_GUIDELINES.memory_delete,
+      exposure: 'deferred',
+      namespace: memoryAdminNamespace,
       parameters: DeleteSchema,
       execute: wrapExecutor('memory_delete', executeDeleteTool),
       ...renderers.memory_delete,
@@ -155,6 +163,8 @@ export function createMemoryTools(lifecycle?: MemoryLifecycle): ToolDefinition[]
       label: 'Memory: Restore',
       description: RESTORE_TOOL_DESCRIPTION,
       promptGuidelines: MEMORY_TOOL_GUIDELINES.memory_restore,
+      exposure: 'deferred',
+      namespace: memoryAdminNamespace,
       parameters: RestoreSchema,
       execute: wrapExecutor('memory_restore', executeRestoreTool),
       ...renderers.memory_restore,
@@ -164,6 +174,8 @@ export function createMemoryTools(lifecycle?: MemoryLifecycle): ToolDefinition[]
       label: 'Memory: List Deleted',
       description: DELETED_LIST_DESCRIPTION,
       promptGuidelines: MEMORY_TOOL_GUIDELINES.memory_deleted_list,
+      exposure: 'deferred',
+      namespace: memoryAdminNamespace,
       parameters: DeletedListSchema,
       execute: wrapExecutor('memory_deleted_list', executeDeletedListTool),
       ...renderers.memory_deleted_list,
@@ -173,6 +185,8 @@ export function createMemoryTools(lifecycle?: MemoryLifecycle): ToolDefinition[]
       label: 'Memory: Graph Entity',
       description: ENTITY_TOOL_DESCRIPTION,
       promptGuidelines: MEMORY_TOOL_GUIDELINES.memory_entity,
+      exposure: 'deferred',
+      namespace: memoryAdminNamespace,
       parameters: EntitySchema,
       execute: wrapExecutor('memory_entity', executeEntityTool),
       ...renderers.memory_entity,
@@ -182,6 +196,8 @@ export function createMemoryTools(lifecycle?: MemoryLifecycle): ToolDefinition[]
       label: 'Memory: Graph Relation',
       description: RELATION_TOOL_DESCRIPTION,
       promptGuidelines: MEMORY_TOOL_GUIDELINES.memory_relation,
+      exposure: 'deferred',
+      namespace: memoryAdminNamespace,
       parameters: RelationSchema,
       execute: wrapExecutor('memory_relation', executeRelationTool),
       ...renderers.memory_relation,
@@ -191,6 +207,8 @@ export function createMemoryTools(lifecycle?: MemoryLifecycle): ToolDefinition[]
       label: 'Memory: User History',
       description: HISTORY_TOOL_DESCRIPTION,
       promptGuidelines: MEMORY_TOOL_GUIDELINES.memory_history,
+      exposure: 'deferred',
+      namespace: memoryAdminNamespace,
       parameters: HistorySchema,
       execute: wrapExecutor('memory_history', executeHistoryTool),
       ...renderers.memory_history,

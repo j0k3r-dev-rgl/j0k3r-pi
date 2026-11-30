@@ -25,39 +25,7 @@ const githubGetProperties = {
   includePrereleases: Type.Optional(Type.Boolean({ description: 'Include prereleases for kind=releases. Defaults to false.' })),
 };
 
-const githubGetParameters = {
-  ...Type.Object(githubGetProperties),
-  oneOf: [
-    Type.Object({
-      kind: Type.Literal('repo'),
-      repo: githubGetProperties.repo,
-      target: githubGetProperties.target,
-      includeReadme: githubGetProperties.includeReadme,
-    }),
-    Type.Object({
-      kind: Type.Literal('file'),
-      repo: githubGetProperties.repo,
-      ref: githubGetProperties.ref,
-      target: githubGetProperties.target,
-      file: githubGetProperties.file,
-      path: githubGetProperties.path,
-      git_ref: githubGetProperties.git_ref,
-    }),
-    Type.Object({
-      kind: Type.Literal('release'),
-      repo: githubGetProperties.repo,
-      target: githubGetProperties.target,
-      tag: githubGetProperties.tag,
-    }),
-    Type.Object({
-      kind: Type.Literal('releases'),
-      repo: githubGetProperties.repo,
-      target: githubGetProperties.target,
-      limit: githubGetProperties.limit,
-      includePrereleases: githubGetProperties.includePrereleases,
-    }),
-  ],
-};
+const githubGetParameters = Type.Object(githubGetProperties);
 
 type GitHubKind = typeof githubKinds[number];
 type Input = Record<string, unknown>;

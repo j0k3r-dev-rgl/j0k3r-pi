@@ -112,9 +112,23 @@ describe('public tool consolidation routers', () => {
     expect(discussionComments.properties.source.anyOf).toContainEqual({ const: 'devto', type: 'string' });
 
     const researchGraph = pi.tools.find((tool) => tool.name === 'research_graph_get')!.parameters as any;
-    const crossrefBranch = researchGraph.oneOf.find((branch: any) => branch.properties?.source?.const === 'crossref');
-    expect(crossrefBranch.properties.graph.const).toBe('references');
-    expect(JSON.stringify(crossrefBranch)).not.toContain('citations');
+    expect(researchGraph.oneOf).toBeUndefined();
+    expect(researchGraph.properties.graph.description).toContain('Crossref supports references only');
+    expect(JSON.stringify(researchGraph).length).toBeLessThan(1500);
+
+    const githubGet = pi.tools.find((tool) => tool.name === 'github_get')!.parameters as any;
+    expect(githubGet.oneOf).toBeUndefined();
+    expect(githubGet.properties.kind.anyOf).toContainEqual({ const: 'release', type: 'string' });
+    expect(JSON.stringify(githubGet).length).toBeLessThan(1500);
+  });
+
+  it('research_graph_get rejects crossref citations at runtime without repeating oneOf branches', async () => {
+    const pi = createMockPi();
+    registerWebsearchTools(pi, { env: {}, fetch: vi.fn<typeof fetch>() });
+    const tool = pi.tools.find((entry) => entry.name === 'research_graph_get')!;
+    const result = await execute(tool, { source: 'crossref', graph: 'citations', doi: '10.1000/test' }) as any;
+    expect(result.details.status).toBe('failure');
+    expect(result.content[0].text).toContain('references only');
   });
 
   it('discussion schemas preserve legacy validation without repeating source branches', () => {

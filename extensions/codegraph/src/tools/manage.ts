@@ -7,8 +7,20 @@ import type { CodeGraphAction, CodeGraphManageDetails } from "../types.js";
 
 const ACTIONS = ["init", "sync", "reindex", "unlock", "uninit"] as const;
 
+const CODEGRAPH_ADMIN_NAMESPACE = {
+	name: "codegraph-admin",
+	aliases: ["codegraph"] as const,
+	description: "Administrative CodeGraph index lifecycle management (init, reindex, unlock, uninit).",
+};
+
+const CODEGRAPH_MANAGE_EXPOSURE = {
+	exposure: "deferred" as const,
+	namespace: CODEGRAPH_ADMIN_NAMESPACE,
+};
+
 export function registerManageTool(pi: ExtensionAPI) {
 	pi.registerTool({
+		...CODEGRAPH_MANAGE_EXPOSURE,
 		name: "codegraph_manage",
 		label: "CodeGraph Manage",
 		description:

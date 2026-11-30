@@ -38,8 +38,8 @@ const mockTheme = {
 
 const plain = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, "");
 
-test("MINI-001: SUPPORTED_EXTENSIONS contains 9 current opt-in items without typesafe", () => {
-	assert.equal(SUPPORTED_EXTENSIONS.length, 9);
+test("MINI-001: SUPPORTED_EXTENSIONS contains 11 current opt-in items without typesafe", () => {
+	assert.equal(SUPPORTED_EXTENSIONS.length, 11);
 	assert.equal(SUPPORTED_EXTENSIONS.some((e) => /engram|memory/.test(e.id)), false, "Memory is managed by Pi native resources");
 	assert.equal(SUPPORTED_EXTENSIONS.some((e) => e.id === "orchestrator-supervisor"), false, "orchestrator-supervisor is managed via /supervisor panel switch");
 	const codegraph = SUPPORTED_EXTENSIONS.find((e) => e.id === "codegraph");
@@ -49,6 +49,8 @@ test("MINI-001: SUPPORTED_EXTENSIONS contains 9 current opt-in items without typ
 		name: "codegraph",
 		description: "CodeGraph semantic exploration & index management",
 	});
+	assert.ok(SUPPORTED_EXTENSIONS.some((e) => e.id === "skill-registry"), "skill-registry must exist in SUPPORTED_EXTENSIONS");
+	assert.ok(SUPPORTED_EXTENSIONS.some((e) => e.id === "workflow-check"), "workflow-check must exist in SUPPORTED_EXTENSIONS");
 
 	assert.equal(SUPPORTED_EXTENSIONS.some((e) => e.id === "typesafe"), false);
 	const modal = new ToolsManagerModal(tmpdir(), mockTheme, () => {});
@@ -95,19 +97,19 @@ test("MINI-001: clicking on any extension item row (0 to 8) accurately toggles t
 	}
 });
 
-test("MINI-001: clicking on action buttons row (y = 26 for 9 items) invokes saveConfig or dismisses", () => {
+test("MINI-001: clicking on action buttons row (y = 30 for 11 items) invokes saveConfig or dismisses", () => {
 	const tmp = mkdtempSync(join(tmpdir(), "tools-manager-test-"));
 	try {
 		let doneResult: any;
 		const modal = new ToolsManagerModal(tmp, mockTheme, (res) => { doneResult = res; });
 
-		// Buttons row for 9 items is 5 + 9*2 + 3 = 26.
-		modal.handleMouse({ button: "left", type: "click", x: 35, y: 26 } as any);
+		// Buttons row for 11 items is 5 + 11*2 + 3 = 30.
+		modal.handleMouse({ button: "left", type: "click", x: 35, y: 30 } as any);
 		assert.deepEqual(doneResult, { action: "cancel" });
 
-		// Reset doneResult and click save at y = 26, x = 15.
+		// Reset doneResult and click save at y = 30, x = 15.
 		doneResult = undefined;
-		modal.handleMouse({ button: "left", type: "click", x: 15, y: 26 } as any);
+		modal.handleMouse({ button: "left", type: "click", x: 15, y: 30 } as any);
 		assert.ok(doneResult);
 		assert.equal(doneResult.action, "save");
 	} finally {

@@ -52,11 +52,8 @@ export function registerExploreTool(pi: ExtensionAPI) {
 			"Explore an existing CodeGraph index for source definitions, dependencies, call paths, and relevant verbatim code. Read-only: never creates or updates an index. Output is limited to 50KB or 2000 lines; oversized output is saved to a temporary file.",
 		promptSnippet: "Explore indexed code architecture, symbols, dependencies, and call paths with CodeGraph",
 		promptGuidelines: [
-			"Use codegraph_status before codegraph_explore when index availability or freshness is unknown.",
-			"Do NOT use codegraph_explore for inspecting a single symbol, function, or file; use codegraph_node instead to avoid massive token overhead.",
-			"Use codegraph_explore only for wide, unfamiliar architecture questions across multiple components.",
-			"On low-confidence exploration results, follow the suggested symbols using codegraph_node directly.",
-			"If no CodeGraph index exists, do not call codegraph_manage unless the user explicitly authorized the exact lifecycle operation and project path.",
+			"Use codegraph_explore only for wide, unfamiliar multi-component architecture questions; use codegraph_node for single symbols or files.",
+			"On low-confidence exploration results, follow suggested symbols using codegraph_node directly.",
 		],
 		parameters: Type.Object({
 			query: Type.String({ minLength: 1, description: "Concrete symbols, file names, or conceptual code behavior to explore." }),

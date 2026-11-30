@@ -40,47 +40,14 @@ const graphCommonProperties = {
   offset: Type.Optional(Type.Number({ description: 'Zero-based offset for providers that use offset pagination.' })),
 };
 
-const researchGraphParameters = {
-  ...Type.Object({
-    source: sourceSchema(graphSources),
-    graph: sourceSchema(graphKinds),
-    ...graphCommonProperties,
-  }),
-  oneOf: [
-    Type.Object({
-      source: Type.Literal('openalex'),
-      graph: sourceSchema(graphKinds),
-      ref: graphCommonProperties.ref,
-      work: graphCommonProperties.work,
-      limit: graphCommonProperties.limit,
-      page: graphCommonProperties.page,
-    }),
-    Type.Object({
-      source: Type.Literal('crossref'),
-      graph: Type.Literal('references'),
-      ref: graphCommonProperties.ref,
-      doi: graphCommonProperties.doi,
-      limit: graphCommonProperties.limit,
-      offset: graphCommonProperties.offset,
-    }),
-    Type.Object({
-      source: Type.Literal('europe_pmc'),
-      graph: sourceSchema(graphKinds),
-      ref: graphCommonProperties.ref,
-      article: graphCommonProperties.article,
-      limit: graphCommonProperties.limit,
-      page: graphCommonProperties.page,
-    }),
-    Type.Object({
-      source: Type.Literal('semantic_scholar'),
-      graph: sourceSchema(graphKinds),
-      ref: graphCommonProperties.ref,
-      paper: graphCommonProperties.paper,
-      limit: graphCommonProperties.limit,
-      offset: graphCommonProperties.offset,
-    }),
-  ],
-};
+const researchGraphParameters = Type.Object({
+  source: sourceSchema(graphSources),
+  graph: Type.Union(
+    graphKinds.map((kind) => Type.Literal(kind)) as [ReturnType<typeof Type.Literal>, ReturnType<typeof Type.Literal>],
+    { description: 'Graph direction: citations or references. Crossref supports references only.' },
+  ),
+  ...graphCommonProperties,
+});
 
 type ResearchSource = typeof researchSources[number];
 type GraphSource = typeof graphSources[number];

@@ -11,10 +11,18 @@ const actionSchema = {
   archive: { required: ['author', 'reference'], optional: ['date'] },
 };
 
+const WORKFLOW_NAMESPACE = {
+  name: 'workflow',
+  aliases: ['openspec', 'planned-workflow'] as const,
+  description: 'Planned Workflow gates, continuity snapshots, Surface Check, receipts, and atomic archive.',
+};
+
 export function createWorkflowRecordTool(withMutationQueue) {
   return {
     name: 'workflow_record',
     label: 'Workflow Record',
+    exposure: 'deferred',
+    namespace: WORKFLOW_NAMESPACE,
     description: 'Orchestrator-only Planned Workflow receipt and archive operations: record already granted apply consent (authorize), capture metadata-only Surface Check baselines in flow.json (baseline), capture the complete candidate (candidate), record independent verification (verify), or safely atomic-archive a verified change to openspec/archive/YYYY-MM-DD/<slug>/ with explicit archive approval (archive). Never creates consent, implements code, runs tests, or delegates. Use workflow_check before/after the applicable boundary.',
     promptSnippet: 'Record approved workflow authorization, baseline, candidate, independent verification, or atomic archive without shell commands',
     promptGuidelines: [

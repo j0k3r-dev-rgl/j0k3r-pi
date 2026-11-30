@@ -93,10 +93,18 @@ const WORKFLOW_PHASES = [
 
 const workflowPhaseSchema = Type.Union(WORKFLOW_PHASES.map((phase) => Type.Literal(phase)) as any);
 
+const SKILL_REGISTRY_NAMESPACE = {
+  name: 'skill-registry',
+  aliases: ['skills'] as const,
+  description: 'Resolve routing candidate skills or regenerate the project skill registry.',
+};
+
 export function registerSkillRegistryTools(pi: any): void {
   pi.registerTool({
     name: 'skill_registry_generate',
     label: 'Skill Registry Generate',
+    exposure: 'deferred',
+    namespace: SKILL_REGISTRY_NAMESPACE,
     description: 'Generate the project skill registry from global and project Pi/Agent skills. Stack-agnostic and dependency-free at runtime except this extension.',
     promptSnippet: 'Generate the skill registry for maintenance or dry-run validation, not ordinary workflow routing.',
     promptGuidelines: [
@@ -130,6 +138,8 @@ export function registerSkillRegistryTools(pi: any): void {
   pi.registerTool({
     name: 'skill_registry_resolve',
     label: 'Skill Registry Resolve',
+    exposure: 'deferred',
+    namespace: SKILL_REGISTRY_NAMESPACE,
     description: 'Resolve candidate skills from the live registry for intent/paths/workflow phase with read-only cache-awareness.',
     promptSnippet: 'Read-only skill routing helper for matching intent, touched paths, and workflow phase. The output is a routing candidate index, not a playbook.',
     promptGuidelines: [

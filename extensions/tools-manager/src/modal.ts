@@ -19,6 +19,8 @@ export const SUPPORTED_EXTENSIONS: ToolExtensionItem[] = [
 	{ id: "websearch", name: "websearch", description: "Web search tools" },
 	{ id: "pdf-review", name: "pdf-review", description: "PDF inspection & text review" },
 	{ id: "codegraph", name: "codegraph", description: "CodeGraph semantic exploration & index management" },
+	{ id: "skill-registry", name: "skill-registry", description: "Skill routing & registry generator" },
+	{ id: "workflow-check", name: "workflow-check", description: "Planned Workflow gates, snapshots & archive" },
 ];
 
 export interface ModalResult {

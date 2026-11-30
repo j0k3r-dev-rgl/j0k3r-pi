@@ -34,10 +34,18 @@ const pdfExtractParameters = Type.Object({
   ocrLanguage: Type.Optional(Type.String({ description: 'OCR language for OCRmyPDF/Tesseract, e.g. eng, spa, or spa+eng. Defaults to eng.' })),
 });
 
+const PDF_NAMESPACE = {
+  name: 'pdf',
+  aliases: ['pdf-review', 'document'] as const,
+  description: 'Local PDF text, metadata, hash, page-render metadata, and optional OCR extraction.',
+};
+
 export function registerPdfReviewTools(pi: any): void {
   pi.registerTool({
     name: 'pdf_extract',
     label: 'PDF Extract',
+    exposure: 'deferred',
+    namespace: PDF_NAMESPACE,
     description: 'Extract text, metadata, sha256 hash, warnings, and optional rendered page metadata from a local PDF file.',
     promptSnippet: 'Extract text, metadata, hashes, warnings, and optional page render metadata from a local PDF.',
     promptGuidelines: [

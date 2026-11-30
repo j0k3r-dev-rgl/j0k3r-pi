@@ -38,12 +38,22 @@ export const WEBSEARCH_TOOL_NAMES = publicToolModules.flatMap((entry) => [...pub
 
 const publicToolNames = new Set<string>(WEBSEARCH_TOOL_NAMES);
 
+const WEBSEARCH_NAMESPACE = {
+  name: 'websearch',
+  aliases: ['web', 'research', 'github', 'discussions'] as const,
+  description: 'Web search, HTTPS page fetch, GitHub code/repo/files/releases, community discussions (Stack Exchange, GitHub, HN, Dev.to), and academic research papers/citations.',
+};
+
 export function registerWebsearchTools(pi: any, deps: RegisterWebsearchToolsDeps = {}): void {
   const publicPi = {
     ...pi,
-    registerTool(tool: { name: string }) {
+    registerTool(tool: { name: string; [key: string]: unknown }) {
       if (publicToolNames.has(tool.name)) {
-        pi.registerTool(tool);
+        pi.registerTool({
+          ...tool,
+          exposure: 'deferred',
+          namespace: WEBSEARCH_NAMESPACE,
+        });
       }
     },
   };

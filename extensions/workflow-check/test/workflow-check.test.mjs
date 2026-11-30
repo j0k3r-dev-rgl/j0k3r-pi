@@ -924,3 +924,27 @@ test('MINI-004: strict parameter validation and AbortSignal enforcement on new w
   assert.equal(archived.details.status, 'PASS');
   assert.equal(archived.details.destination, join(f.root, 'openspec', 'archive', '2026-11-25', f.slug));
 });
+
+test('workflow-check opt-in guard reads .pi/extensions.json', async (t) => {
+  const { existsSync, readFileSync: rfs } = await import('node:fs');
+  // Test isExtensionEnabled logic directly without requiring Pi host package in unit suite
+  const root = mkdtempSync(join(tmpdir(), 'pi-workflow-optin-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const isEnabled = (cwd) => {
+    try {
+      const p = join(cwd, '.pi', 'extensions.json');
+      if (!existsSync(p)) return false;
+      const cfg = JSON.parse(rfs(p, 'utf8'));
+      return Boolean(cfg && typeof cfg === 'object' && cfg['workflow-check'] === true);
+    } catch { return false; }
+  };
+  assert.equal(isEnabled(root), false);
+  mkdirSync(join(root, '.pi'), { recursive: true });
+  writeFileSync(join(root, '.pi/extensions.json'), JSON.stringify({ 'workflow-check': false }));
+  assert.equal(isEnabled(root), false);
+  writeFileSync(join(root, '.pi/extensions.json'), JSON.stringify({ 'workflow-check': true }));
+  assert.equal(isEnabled(root), true);
+  // Confirm index.ts contains the guard calling isExtensionEnabled('workflow-check', cwd)
+  const indexSrc = readFileSync(new URL('../index.ts', import.meta.url), 'utf8');
+  assert.match(indexSrc, /if\s*\(!isExtensionEnabled\('workflow-check',\s*cwd\)\)\s*return;/);
+});

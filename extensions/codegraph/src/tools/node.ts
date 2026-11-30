@@ -21,9 +21,7 @@ export function registerNodeTool(pi: ExtensionAPI) {
 			"Inspect a single symbol's source code and caller/callee trail, or inspect a file with line numbers and dependents. Read-only.",
 		promptSnippet: "Inspect one symbol's definition, caller/callee trail, or file structure with CodeGraph",
 		promptGuidelines: [
-			"When inspecting indexed codebases, strictly prefer codegraph_node over the read tool and codegraph_explore for symbol definitions, callers/callees, and file structure.",
-			"codegraph_node is much lighter than codegraph_explore and consumes significantly fewer tokens.",
-			"Use symbolsOnly: true for quick API surface inspections without reading line-by-line source code.",
+			"When inspecting indexed codebases, strictly prefer codegraph_node over read and codegraph_explore for symbol definitions, callers/callees, and file structure; use symbolsOnly: true for quick API surface inspections.",
 		],
 		parameters: Type.Object({
 			name: Type.String({ minLength: 1, description: "Symbol name (e.g. 'isExtensionEnabled') or file path to inspect." }),
