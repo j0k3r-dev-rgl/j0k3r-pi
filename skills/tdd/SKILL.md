@@ -4,7 +4,7 @@ description: "guide test-driven development (TDD) and regression strategy. Use f
 license: Apache-2.0
 metadata:
   author: j0k3r
-  version: "3.4"
+  version: "3.5"
 registry:
   category: "quality"
   domains: "tdd, testing, regression-testing"
@@ -47,20 +47,29 @@ It does not own workflow choice, repository-wide reorganization, dependency inst
 - Prefer the smallest test layer that can prove the required contract without hiding it behind mocks.
 - For feature removal, delete obsolete tests and keep only coverage for supported behavior.
 - For security or safety-sensitive behavior, include tests for the prohibited outcome.
-- Execute TDD for behavior changes: observe the expected behavior fail before implementing the fix, then make the test pass and refactor as needed. Compilation failures and broken mocks are not behavior RED.
+- Execute TDD for behavior changes: in single-worker mode, observe expected behavior RED before implementing GREEN and refactoring (compilation failures and broken mocks are not behavior RED); in **Dual-Track Parallel TDD** (`UNIT-TESTS` ∥ `UNIT-IMPL`), enforce strict write isolation (test author writes only `test/**`, implementer writes only `src/**`), mandatory edge/runtime obligation coverage, and deterministic post-join execution + oracle audit.
+- **Minimum Edge & Runtime Obligation Matrix (Anti-Vague-Tests)**: For every behavioral acceptance criterion, cover applicable obligations beyond the happy path:
+  1. **Nominal / Happy Path** per contract.
+  2. **Boundaries & Invalid Inputs (BVA)**: `null`/`undefined`, empty strings, whitespace-only and Unicode whitespace (`\u00A0` NBSP, newlines, tabs), zero/negative/extremes, oversized inputs, malformed structured formats, wrong types, invalid enums.
+  3. **Exceptional Paths & Runtime Resilience**: controlled error/rejection codes, dependency/repository failures, malformed payloads, repeated/duplicate calls — proving no unhandled runtime crashes or corrupt state.
+  4. **Prohibited & Security Outcomes** when applicable (auth/permissions, hostile/injection inputs, forbidden writes).
+  5. **Anti-Weak-Oracle Rule**: forbid `skip`/`only`, assertion-free or print-only tests, silent error-swallowing `catch` blocks, and `if/else` branches that always pass.
+- **`TEST_DISPUTE` & Anti-Tampering Rule**: In Dual-Track Parallel TDD, the code implementer (`UNIT-IMPL`) is strictly prohibited from modifying test files, fixtures, or runner configs (`workflow_check surface` acts as deterministic tamper gate). If a failing test appears wrong or contradictory to the contract, raise `TEST_DISPUTE` via the Circuit Breaker — never edit the test or special-case around it.
 - Follow `AGENTS.md`'s distinction between mandatory TDD execution and compact final reporting: do not save cycle-by-cycle proof or reconstruct an earlier RED. Do not weaken production behavior or tests to manufacture a pass.
 
 ## Validation Methods
 
-- **Behavior change or bug fix** → RED → GREEN → REFACTOR.
+- **Non-trivial behavior change, risk-bearing bug fix, or business logic/endpoint (Planned Workflow)** → **Dual-Track Parallel TDD** (`UNIT-TESTS` via `02-test-author` ∥ `UNIT-IMPL` via `02-apply` against pinned contract/AC → `workflow_check surface` tamper gate → single deterministic `Integrated Validation` → bounded max 2 remediation rounds if RED, with `tests/**` read-only for `UNIT-IMPL`).
+- **Trivial / localized / sequential behavior change or Direct Orchestrator bug fix** → classic single-worker RED → GREEN → REFACTOR.
 - **Verification remediation (defects from failed `verify.md`)** → treat each behavioral defect as a bug fix: reproduce it with a failing regression test (RED) before fixing production code (GREEN).
 - **Behavior-preserving refactor** → BASELINE → REFACTOR → REGRESSION.
 - **Mechanical/generated change** → BASELINE → CHANGE → DIFF/REGRESSION.
 - **Documentation/config only** → structural validation.
 - **Pure removal with no observable absence contract** → remove obsolete tests, then run relevant regression coverage.
 - **Staged / parallel apply (`Preparation` / `Parallel Units` / `Integration`)**:
-  - `Preparation` (shared contracts/types/schemas): structural, type, or schema validation (plus contract tests when behavior exists).
-  - `Parallel Unit`: execute RED → GREEN → REFACTOR with focused tests inside the unit's own writable and validation scope against pinned Project Contracts or local doubles as needed; do not run repo-wide or shared-resource suites owned by Integration.
+  - `Preparation` (shared contracts/types/schemas, or minimal interface stubs when brand-new modules/exports must be shared by `UNIT-TESTS` and `UNIT-IMPL`): structural, type, or schema validation (plus contract tests when behavior exists).
+  - `Parallel Unit` (module split): execute RED → GREEN → REFACTOR with focused tests inside the unit's own writable and validation scope against pinned Project Contracts or local doubles as needed; do not run repo-wide or shared-resource suites owned by Integration.
+  - `Dual-Track Parallel TDD` (`UNIT-TESTS` ∥ `UNIT-IMPL`): in Wave 1, `UNIT-TESTS` (`02-test-author`) authors comprehensive tests strictly under `test/**` without running them against concurrently edited `src/**`, while `UNIT-IMPL` (`02-apply`) implements strictly under `src/**` with isolated build/typecheck only; after `workflow_check surface` confirms zero cross-surface tampering, deterministic `Integrated Validation` runs the real suite once; if RED, run bounded remediation (max 2 rounds: code fixes via `02-apply` with `tests/**` read-only; confirmed contract-violating test fixes via `02-test-author`; ambiguous AC escalated to user via `TEST_DISPUTE`).
   - `Integration`: validate real joined provider/consumer behavior beyond mocks (using RED → GREEN for integration gaps) and run the planned integrated regression command once.
 
 ## Decision Gates

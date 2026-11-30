@@ -291,7 +291,7 @@ test('MINI-004: real Pi host end-to-end lifecycle executes plan -> authorize -> 
 });
 
 test('workflow workers receive only the read-only tool and a phase-specific gate', () => {
-  for (const [name, phase] of [['01-planning', 'plan'], ['02-apply', 'apply'], ['03-verify', 'verify']]) {
+  for (const [name, phase] of [['01-planning', 'plan'], ['02-apply', 'apply'], ['02-test-author', 'apply'], ['03-verify', 'verify']]) {
     const definition = readFileSync(new URL(`../../../subagents/${name}.md`, import.meta.url), 'utf8');
     const front = definition.split('---')[1];
     assert.match(front, /^  - workflow_check$/m);

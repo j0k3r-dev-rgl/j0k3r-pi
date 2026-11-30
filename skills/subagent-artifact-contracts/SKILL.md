@@ -31,7 +31,7 @@ Own artifact structure, status, execution-scope fields, evidence, and handoffs. 
 - Reference these templates rather than copying them into agent definitions.
 - `READY` requires concrete paths, IDs, evidence and commands required by the artifact; no placeholders or invented authority.
 - **Circuit Breaker**: Missing material evidence, unresolved decisions, scope ambiguities, or required choices stop dependent work immediately. If `ask_orchestrator` is available, ask the exact question and wait in the same session; otherwise, or if the response does not resolve the blocker, return `BLOCKED`. Resume only within supplied authority; never guess, invent requirements, or treat a factual answer as new implementation/configuration permission. Actual failed/unexecuted required checks remain blockers until resolved.
-- Each artifact-producing agent writes only its assigned artifact. `02-apply` additionally edits authorized implementation paths. Archive belongs to the orchestrator, not a subagent; its safety checks live in `work-workflow`.
+- Each artifact-producing agent writes only its assigned artifact. `02-apply` (and `02-test-author` in Dual-Track Parallel TDD) additionally edit only their authorized writable paths. Archive belongs to the orchestrator, not a subagent; its safety checks live in `work-workflow`.
 - Discovery leaves project files unchanged except for its exact assigned `discovery.md` and creation of that artifact's parent directory.
 - Artifact status and handoff status must agree. Successful handoffs contain no repeated evidence, file inventories, or summaries.
 - `Configuration Lock` and Git authorization still apply even when a path appears in Execution Scope.
