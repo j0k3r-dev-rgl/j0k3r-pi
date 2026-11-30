@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks, createRequire } from "node:module";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -31,7 +31,7 @@ const { CURSOR_MARKER, visibleWidth } = await import(tuiUrl);
 
 const finalMessage = (text = "Esta es la respuesta final.") => ({ role: "assistant", content: [{ type: "text", text }], stopReason: "stop", timestamp: 123 });
 
-function setup(t: any, mode = "tui") {
+function setup(t: any, mode = "tui", activation: { config?: string; sessionMode?: string; trusted?: boolean } = { config: '{"google-tts":true}' }) {
   const hooks = new Map<string, Function>();
   const commands = new Map<string, any>();
   const renderers = new Map<string, Function>();
@@ -48,8 +48,20 @@ function setup(t: any, mode = "tui") {
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = root;
   t.after(() => { if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousAgentDir; });
+  if (activation.config !== undefined) {
+    mkdirSync(join(root, ".pi"));
+    writeFileSync(join(root, ".pi", "extensions.json"), activation.config);
+  }
+  const previousMode = process.env.PI_TOOLS_MANAGER_SESSION_MODE;
+  if (activation.sessionMode === undefined) delete process.env.PI_TOOLS_MANAGER_SESSION_MODE;
+  else process.env.PI_TOOLS_MANAGER_SESSION_MODE = activation.sessionMode;
+  t.after(() => {
+    if (previousMode === undefined) delete process.env.PI_TOOLS_MANAGER_SESSION_MODE;
+    else process.env.PI_TOOLS_MANAGER_SESSION_MODE = previousMode;
+  });
   const ctx: any = {
-    mode, hasUI: mode === "tui", sessionManager: { getBranch: () => entries },
+    cwd: root, mode, hasUI: mode === "tui", isProjectTrusted: () => activation.trusted ?? true,
+    sessionManager: { getBranch: () => entries },
     ui: { notify: (text: string) => notices.push(text), setStatus() {} },
   };
   const pi: any = {
@@ -59,6 +71,7 @@ function setup(t: any, mode = "tui") {
     appendEntry: (customType: string, data: any) => entries.push({ id: String(entries.length), type: "custom", customType, data }),
   };
   register(pi);
+  hooks.get("session_start")?.({ reason: "startup" }, ctx);
   async function emit(name: string, event: any = {}) { return hooks.get(name)?.(event, ctx); }
   async function finish(message = finalMessage()) {
     entries.push({ id: String(entries.length), type: "message", message });
@@ -68,8 +81,56 @@ function setup(t: any, mode = "tui") {
   const command = (args: string) => commands.get("tts").handler(args, ctx);
   const cards = () => entries.filter(e => e.customType === "google-tts-audio");
   const render = (index = 0) => renderers.get("google-tts-audio")!(cards()[index], {}, { fg: (_color: string, text: string) => text });
-  return { root, hooks, entries, renderers, ctx, synthesis, streaming, playback, stop, pause, resume, notices, emit, finish, command, cards, render };
+  return { root, hooks, commands, entries, renderers, ctx, synthesis, streaming, playback, stop, pause, resume, notices, emit, finish, command, cards, render };
 }
+
+for (const [description, activation, enabled] of [
+  ["missing project config", {}, false],
+  ["omitted flag", { config: '{"websearch":true}' }, false],
+  ["explicit disable", { config: '{"google-tts":false}' }, false],
+  ["invalid flag", { config: '{"google-tts":"true"}' }, false],
+  ["invalid config", { config: "{" }, false],
+  ["explicit enable", { config: '{"google-tts":true}' }, true],
+  ["minimal overrides opt-in", { config: '{"google-tts":true}', sessionMode: "minimal" }, false],
+  ["full overrides opt-out", { config: '{"google-tts":false}', sessionMode: "full" }, true],
+] as const) {
+  test(`extension activation: ${description}`, async t => {
+    const s = setup(t, "tui", activation);
+    await s.finish();
+    assert.equal(s.commands.has("tts"), enabled);
+    assert.equal(s.cards().length, enabled ? 1 : 0);
+    if (!enabled) {
+      const renderer = s.renderers.get("google-tts-audio");
+      const component = renderer?.({ data: { messageId: "0", number: 1 } }, {}, {});
+      assert.deepEqual(component?.render(100) ?? [], []);
+    }
+    assert.equal(s.synthesis.mock.callCount(), 0);
+  });
+}
+
+test("an untrusted workspace cannot use its opt-in to render controls or open TTS settings", async t => {
+  const s = setup(t, "tui", { config: '{"google-tts":true}', trusted: false });
+  await s.finish();
+  assert.equal(s.cards().length, 0);
+  assert.equal(s.commands.has("tts"), false);
+  assert.equal(s.synthesis.mock.callCount(), 0);
+});
+
+test("saved audio controls render after startup even when Pi rebuilt the entry first", async t => {
+  const s = setup(t);
+  await s.finish();
+  const hooks = new Map<string, Function>();
+  const renderers = new Map<string, Function>();
+  register({
+    on: (name: string, handler: Function) => hooks.set(name, handler),
+    registerCommand() {},
+    registerEntryRenderer: (name: string, renderer: Function) => renderers.set(name, renderer),
+  } as any);
+  const component = renderers.get("google-tts-audio")!(s.cards()[0], {}, { fg: (_color: string, text: string) => text });
+  assert.deepEqual(component.render(100), []);
+  hooks.get("session_start")!({ reason: "reload" }, s.ctx);
+  assert.match(component.render(100)[0], /Generar y escuchar/);
+});
 
 test("model command reports Flash-Lite by default and rejects unknown models without generation", async t => {
   const s = setup(t);
@@ -210,19 +271,16 @@ test("off disables every synthesis path including speak and existing controls", 
   assert.match(component.render(80)[0], /Generar y escuchar/);
 });
 
-test("non-TUI subagent/SDK modes neither create controls nor generate audio", async t => {
-  const s = setup(t, "rpc");
-  for (const mode of ["rpc", "json", "print"]) {
-    s.ctx.mode = mode;
+for (const mode of ["rpc", "json", "print"]) {
+  test(`${mode} mode does not register /tts or generate audio`, async t => {
+    const s = setup(t, mode);
     await s.finish();
-    await s.command("on");
-    await s.command("speak prueba");
-    await s.command("stream 1");
-  }
-  assert.equal(s.synthesis.mock.callCount(), 0);
-  assert.equal(s.playback.mock.callCount(), 0);
-  assert.equal(s.cards().length, 0);
-});
+    assert.equal(s.commands.has("tts"), false);
+    assert.equal(s.synthesis.mock.callCount(), 0);
+    assert.equal(s.playback.mock.callCount(), 0);
+    assert.equal(s.cards().length, 0);
+  });
+}
 
 test("tool calls, errors, aborted and empty responses do not get audio controls", async t => {
   const s = setup(t);
@@ -718,6 +776,7 @@ test("settings persist across extension instances and unreadable preferences are
   const commands = new Map<string, any>();
   const pi: any = { on: (n: string, h: Function) => hooks.set(n, h), registerCommand: (n: string, c: any) => commands.set(n, c), registerEntryRenderer() {}, appendEntry() {} };
   register(pi);
+  hooks.get("session_start")!({}, s.ctx);
   await commands.get("tts").handler("", s.ctx);
   assert.match(s.notices.at(-1)!, /Lectura automática: sí.*Salida: PC/);
   const { writeFileSync, readFileSync } = await import("node:fs");

@@ -1,10 +1,10 @@
 # Audio manual con Gemini TTS para Pi
 
-Cada respuesta final del **orquestador interactivo** ofrece **Generar y escuchar** para reproducir mientras Google genera el audio en streaming. Por defecto no hay generación automática; puedes activar **Activar lectura automática** en `/tts config` para leer cada respuesta final elegible.
+La extensión está **desactivada por defecto**. Una vez habilitada, cada respuesta final del **orquestador interactivo** ofrece **Generar y escuchar**. Para generar y reproducir audio automáticamente al terminar una respuesta, activa **Activar lectura automática** en `/tts config`.
 
 ## Uso rápido
 
-1. Ejecuta `/reload` después de actualizar la extensión y abre `/tts config`.
+1. En un proyecto de confianza, abre `/extension` (o `Alt+E`), marca `google-tts` y guarda. El gestor guarda la selección en `.pi/extensions.json` y recarga Pi cuando es seguro. Después, abre `/tts config`.
 2. Opcionalmente activa **Activar lectura automática**; está desactivada por defecto. Selecciona **Guardar y cerrar** para aplicar los cambios o `Esc` para cancelarlos.
 3. Con TTS activado (`/tts on`), termina una respuesta nueva. En modo manual, pulsa **Generar y escuchar** bajo la respuesta; con lectura automática, la síntesis y reproducción comienzan al finalizar. Ambos modos envían el texto limpio a Google Vertex AI y pueden consumir créditos.
 4. Durante la reproducción aparecen **Pausar** y **Detener**; en pausa, **Continuar** y **Detener**. El audio completado se conserva para repetirlo sin otra síntesis.
@@ -44,9 +44,10 @@ En `pause`, `resume` y `stop`, el número es opcional: sin él se controla el au
 
 ## Alcance y límites
 
-- Solo funciona en la TUI del orquestador. No genera audio ni controles en subagentes SDK, RPC, JSON o modo print. No expone herramientas al modelo ni añade los controles a su contexto.
+- `Open Pi` habilita la extensión solo si `.pi/extensions.json` contiene `"google-tts": true`. `Open minimal` la deja apagada y `Open full` la habilita solo para esa sesión. Para desactivarla en el proyecto, desmarca `google-tts` en `/extension` y guarda; al recargar desaparecen `/tts` y los controles de audio.
+- Solo funciona en la TUI del orquestador en proyectos de confianza. No genera audio ni controles en subagentes SDK, RPC, JSON o modo print. No expone herramientas al modelo ni añade los controles a su contexto.
 - Espera a que el agente quede asentado (`agent_settled`), sin continuaciones automáticas. Ignora mensajes de herramientas, respuestas abortadas, errores y texto vacío después de la limpieza.
-- La activación conserva su valor inicial existente (`enabled: true`). `/tts off` impide nuevas síntesis y reproducciones; `/tts on` no genera nada por sí solo. La lectura automática está desactivada inicialmente y solo actúa cuando TTS está activado.
+- Una vez habilitada la extensión, `/tts on` y `/tts off` controlan la reproducción sin cambiar el ajuste del proyecto. Se conserva la preferencia global existente (`enabled: true` si nunca se cambió); la lectura automática sigue desactivada por defecto.
 - Conserva la limpieza Markdown/código y el límite inicial de 3000 caracteres, configurable desde el panel. No resume la respuesta con otro modelo.
 - El audio se mantiene en memoria por mensaje. Un nuevo prompt detiene la reproducción, sin eliminar el audio ya generado. Al cerrar o recargar la extensión se libera; los controles guardados en la sesión vuelven a ofrecer **Generar y escuchar** al reabrirla.
 - Los controles siguen la rama activa de la conversación. En lectura automática también permiten pausar, detener y repetir. Los ajustes de modelo/voz/estilo se aplican a las siguientes generaciones; la velocidad y la salida se aplican a la siguiente reproducción.

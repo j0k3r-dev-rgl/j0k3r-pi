@@ -1,4 +1,5 @@
 import { getAgentDir, type ExtensionAPI, type ExtensionContext, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultPreferences, getCredentialsPath, loadPreferences, savePreferences, type TTSPreferences } from "./src/config.js";
 import { openSettings } from "./src/settings-modal.js";
@@ -7,7 +8,29 @@ import { AudioPlayer } from "./src/audio-player.js";
 import { ManualAudio } from "./src/manual-audio.js";
 import { registerAudioRenderer } from "./src/render.js";
 
+function isExtensionEnabled(cwd: string): boolean {
+  const mode = process.env.PI_TOOLS_MANAGER_SESSION_MODE;
+  if (mode === "full") return true;
+  if (mode === "minimal") return false;
+  try {
+    const flags = JSON.parse(readFileSync(join(cwd, ".pi", "extensions.json"), "utf8"));
+    return flags?.["google-tts"] === true;
+  } catch {
+    return false;
+  }
+}
+
 export default function (pi: ExtensionAPI) {
+  let audio: ManualAudio | undefined;
+  // On reload Pi rebuilds the transcript before it emits session_start.
+  registerAudioRenderer(pi, () => audio);
+  pi.on("session_start", (_event, ctx) => {
+    if (ctx.mode !== "tui" || !ctx.isProjectTrusted() || !isExtensionEnabled(ctx.cwd)) return;
+    audio = startTTS(pi, ctx);
+  });
+}
+
+function startTTS(pi: ExtensionAPI, ctx: ExtensionContext): ManualAudio {
   const preferencesFile = join(getAgentDir(), "google-tts", "settings.json");
   let preferences: TTSPreferences;
   let preferencesError = false;
@@ -31,14 +54,10 @@ export default function (pi: ExtensionAPI) {
   const audio = new ManualAudio(preferences, ttsService, audioPlayer);
   let uiContext: ExtensionContext | undefined;
   audio.onChange = () => uiContext?.ui.setStatus("google-tts", config.enabled ? (preferences.autoRead ? "TTS automático" : "TTS manual") : undefined);
-  registerAudioRenderer(pi, audio);
-  pi.on("session_start", (_event, ctx) => {
-    if (ctx.mode !== "tui") return;
-    uiContext = ctx;
-    audio.attach(ctx);
-    audio.onChange();
-    if (preferencesError) ctx.ui.notify("Las preferencias de Google TTS no se pudieron leer; se usarán valores predeterminados sin sobrescribirlas.", "warning");
-  });
+  uiContext = ctx;
+  audio.attach(ctx);
+  audio.onChange();
+  if (preferencesError) ctx.ui.notify("Las preferencias de Google TTS no se pudieron leer; se usarán valores predeterminados sin sobrescribirlas.", "warning");
   pi.on("agent_start", () => audio.stop());
   pi.on("session_shutdown", () => { audio.reset(); uiContext = undefined; });
   pi.on("agent_settled", (event, ctx) => {
@@ -182,4 +201,5 @@ export default function (pi: ExtensionAPI) {
       }
     },
   });
+  return audio;
 }

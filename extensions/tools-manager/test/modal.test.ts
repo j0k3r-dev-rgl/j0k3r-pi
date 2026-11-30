@@ -46,8 +46,7 @@ const mockTheme = {
 
 const plain = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, "");
 
-test("MINI-001: SUPPORTED_EXTENSIONS contains 11 current opt-in items without typesafe", () => {
-	assert.equal(SUPPORTED_EXTENSIONS.length, 11);
+test("MINI-001: SUPPORTED_EXTENSIONS contains the current opt-in items without typesafe", () => {
 	assert.equal(SUPPORTED_EXTENSIONS.some((e) => /engram|memory/.test(e.id)), false, "Memory is managed by Pi native resources");
 	assert.equal(SUPPORTED_EXTENSIONS.some((e) => e.id === "orchestrator-supervisor"), false, "orchestrator-supervisor is managed via /supervisor panel switch");
 	const codegraph = SUPPORTED_EXTENSIONS.find((e) => e.id === "codegraph");
@@ -105,19 +104,18 @@ test("MINI-001: clicking on any extension item row (0 to 8) accurately toggles t
 	}
 });
 
-test("MINI-001: clicking on action buttons row (y = 30 for 11 items) invokes saveConfig or dismisses", () => {
+test("MINI-001: clicking on the action buttons invokes saveConfig or dismisses", () => {
 	const tmp = mkdtempSync(join(tmpdir(), "tools-manager-test-"));
 	try {
 		let doneResult: any;
 		const modal = new ToolsManagerModal(tmp, mockTheme, (res) => { doneResult = res; });
 
-		// Buttons row for 11 items is 5 + 11*2 + 3 = 30.
-		modal.handleMouse({ button: "left", type: "click", x: 35, y: 30 } as any);
+		const buttonRow = 8 + 2 * SUPPORTED_EXTENSIONS.length;
+		modal.handleMouse({ button: "left", type: "click", x: 35, y: buttonRow } as any);
 		assert.deepEqual(doneResult, { action: "cancel" });
 
-		// Reset doneResult and click save at y = 30, x = 15.
 		doneResult = undefined;
-		modal.handleMouse({ button: "left", type: "click", x: 15, y: 30 } as any);
+		modal.handleMouse({ button: "left", type: "click", x: 15, y: buttonRow } as any);
 		assert.ok(doneResult);
 		assert.equal(doneResult.action, "save");
 	} finally {
@@ -146,6 +144,25 @@ test("MINI-001: saveConfig persists codegraph state into .pi/extensions.json pre
 	} finally {
 		rmSync(tmp, { recursive: true, force: true });
 	}
+});
+
+test("Google TTS is off by default and can be enabled and disabled per project", t => {
+	const tmp = mkdtempSync(join(tmpdir(), "tools-manager-test-"));
+	t.after(() => rmSync(tmp, { recursive: true, force: true }));
+	const configPath = join(tmp, ".pi", "extensions.json");
+	const readFlag = () => JSON.parse(readFileSync(configPath, "utf8"))["google-tts"];
+	const modal = new ToolsManagerModal(tmp, mockTheme, () => {});
+	const row = modal.render(80).findIndex(line => line.includes("google-tts"));
+	assert.notEqual(row, -1);
+	modal.saveConfig();
+	assert.equal(readFlag(), false);
+	modal.handleMouse({ button: "left", type: "click", x: 10, y: row } as any);
+	modal.saveConfig();
+	assert.equal(readFlag(), true);
+	const reopened = new ToolsManagerModal(tmp, mockTheme, () => {});
+	reopened.handleMouse({ button: "left", type: "click", x: 10, y: row } as any);
+	reopened.saveConfig();
+	assert.equal(readFlag(), false);
 });
 
 test("MINI-005: narrow widths wrap extension and help rows without ellipsis while keeping row hit-testing aligned", () => {
@@ -251,7 +268,7 @@ test("LAUNCHER: exposes 4 ordered actions with keyboard shortcuts 1-4, Esc/q fal
 		const modal = new SessionLauncherModal(tmp, mockTheme, (action) => { picked = action; });
 		const rendered = modal.render(66).map(plain).join("\n");
 		assert.match(rendered, /PI SESSION LAUNCHER/);
-		assert.match(rendered, /2\/11/);
+		assert.ok(rendered.includes(`2/${SUPPORTED_EXTENSIONS.length}`));
 		assert.match(rendered, /websearch, codegraph/);
 
 		// Number shortcut 2 -> minimal

@@ -21,6 +21,7 @@ export const SUPPORTED_EXTENSIONS: ToolExtensionItem[] = [
 	{ id: "codegraph", name: "codegraph", description: "CodeGraph semantic exploration & index management" },
 	{ id: "skill-registry", name: "skill-registry", description: "Skill routing & registry generator" },
 	{ id: "workflow-check", name: "workflow-check", description: "Planned Workflow gates, snapshots & archive" },
+	{ id: "google-tts", name: "google-tts", description: "Gemini audio for assistant replies" },
 ];
 
 export interface ModalResult {

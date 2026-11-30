@@ -3,7 +3,7 @@
 ## Overview
 
 `tools-manager` is a global interactive Pi extension providing:
-- A **Session Launcher** modal shown on TUI `startup` and manual `/new` (also accessible via `/launcher`) with 4 actions: `Open Pi` (persisted `.pi/extensions.json`), `Open minimal` (ephemeral session mode: core + memory/subagents + `websearch`), `Open full` (ephemeral session mode: all 11 opt-in extensions enabled in `deferred` exposure), and `Edit extensions`.
+- A **Session Launcher** modal shown on TUI `startup` and manual `/new` (also accessible via `/launcher`) with 4 actions: `Open Pi` (persisted `.pi/extensions.json`), `Open minimal` (ephemeral session mode: core + memory/subagents + `websearch`), `Open full` (ephemeral session mode: all opt-in extensions enabled), and `Edit extensions`.
 - A centered TUI opt-in modal (`/extension`, `/tools-manager`, or `Alt+E`) to manage project-local opt-in extensions stored in `<project-cwd>/.pi/extensions.json`.
 
 It requires interactive TUI mode (`ctx.mode === "tui"`); in non-TUI modes it skips the launcher and warns on manual invocation without opening the modal.
@@ -17,7 +17,7 @@ It requires interactive TUI mode (`ctx.mode === "tui"`); in non-TUI modes it ski
 
 ## Supported Opt-In Extensions
 
-The manager supports toggling 11 workspace extensions (all specialized tool sets use `exposure: "deferred"` with namespaces so enabled tools stay at 0 upfront tokens in the main session until loaded via `tool_search`, invoked via `codemode`, or allowlisted by a subagent):
+The manager supports toggling 12 workspace extensions. Specialized tool sets use `exposure: "deferred"`; Google TTS is TUI-only and registers no model tools.
 1. `browser-screenshot`: Browser CDP, tabs & screenshots
 2. `youtube-research`: YouTube search & transcripts
 3. `api-tools`: REST, GraphQL & Swagger tools
@@ -29,6 +29,7 @@ The manager supports toggling 11 workspace extensions (all specialized tool sets
 9. `codegraph`: CodeGraph semantic exploration & index management
 10. `skill-registry`: Skill routing & registry generator
 11. `workflow-check`: Planned Workflow gates, snapshots & archive
+12. `google-tts`: Gemini response audio; off by default in `Open Pi`, available in trusted TUI projects only.
 
 ## Ephemeral Session Modes vs. Persistence
 
