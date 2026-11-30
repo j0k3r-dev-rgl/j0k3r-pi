@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createWorkflowCheckTool } from '../src/tools/workflow-check.ts';
 import { checkWorkflow, recordWorkflow, main as cliMain } from '../src/core/flow-check.ts';
 import { createWorkflowRecordTool } from '../src/tools/workflow-record.ts';
@@ -923,6 +924,125 @@ test('MINI-004: strict parameter validation and AbortSignal enforcement on new w
   assert.equal(archived.isError, false);
   assert.equal(archived.details.status, 'PASS');
   assert.equal(archived.details.destination, join(f.root, 'openspec', 'archive', '2026-11-25', f.slug));
+});
+
+function sorted(paths) {
+  return [...paths].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function writeFileAt(path, content) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content);
+  return path;
+}
+
+// Broad Allowed Paths with a narrow Writable Paths surface.
+function applyWideScopePlan(f, { allowed, writable, contracts } = {}) {
+  const planPath = join(f.dir, 'plan.md');
+  const scope = [
+    '## Execution Scope',
+    `- Root: ${f.root}`,
+    '- Allowed Paths:',
+    ...(allowed ?? [`${f.root}/src/**`, `${f.root}/**`]).map((entry) => `  - ${entry}`),
+    '- Writable Paths:',
+    ...(writable ?? [`${f.root}/src/**`]).map((entry) => `  - ${entry}`),
+    '- Allowed Bash:',
+    '  - node --check src/code.js',
+    '- Notes: No Git mutations or unrelated changes.',
+    '',
+  ].join('\n');
+  let text = readFileSync(planPath, 'utf8').replace(/## Execution Scope\n[\s\S]*?\n\n/, `${scope}\n`);
+  if (contracts?.length) {
+    text = text.replace('## Risks & Constraints', `## Project Contracts\n${contracts.map((entry) => `- ${entry}`).join('\n')}\n\n## Risks & Constraints`);
+  }
+  writeFileSync(planPath, text);
+  const plan = checkWorkflow(f.dir, 'plan');
+  recordWorkflow(f.dir, 'authorize', { author: 'j0k3r', reference: 'approval', plan_sha256: plan.plan_sha256 });
+  return f;
+}
+
+function wideScopeFixture(t, options) {
+  return applyWideScopePlan(fixture(t), options);
+}
+
+test('Git-ignored generated files never affect the pre- or post-change scan', (t) => {
+  const f = wideScopeFixture(t);
+  const git = (...args) => execFileSync('git', args, { cwd: f.root });
+  git('init', '-q');
+  writeFileAt(join(f.root, '.gitignore'), '.react-router/\ntarget/\nbuild/\n');
+  writeFileAt(join(f.root, 'src/.gitignore'), '*.tmp\n!keep.tmp\n');
+  const router = writeFileAt(join(f.root, '.react-router/types/$chart.ts'), 'before');
+  const build = writeFileAt(join(f.root, 'src/build/file.js'), 'before');
+  const tracked = writeFileAt(join(f.root, 'src/build/tracked.js'), 'before');
+  git('add', '-f', '--', 'src/build/tracked.js');
+  const restored = writeFileAt(join(f.root, 'src/keep.tmp'), 'before');
+  const ignored = writeFileAt(join(f.root, 'src/:odd\nname.tmp'), 'before');
+  const before = recordWorkflow(f.dir, 'baseline', { label: 'before' }, { maxBaselineFiles: 4 });
+  const baseline = () => JSON.parse(readFileSync(join(f.dir, 'flow.json'), 'utf8')).baselines.at(-1);
+  assert.deepEqual(baseline().records.map(([path]) => path), sorted([join(f.root, '.gitignore'), join(f.root, 'src/.gitignore'), tracked, restored]));
+
+  writeFileSync(router, 'after');
+  rmSync(build);
+  writeFileSync(ignored, 'after');
+  writeFileAt(join(f.root, 'core/target/classes/App.class'), 'after');
+  const after = recordWorkflow(f.dir, 'baseline', { label: 'after' });
+  assert.equal(after.baseline_sha256, before.baseline_sha256);
+  assert.deepEqual(checkWorkflow(f.dir, 'surface', { baseline_id: 'before' }).deltas, []);
+
+  rmSync(tracked);
+  writeFileSync(restored, 'after');
+  const unignored = writeFileAt(join(f.root, 'core/dist/file.js'), 'after');
+  const surface = checkWorkflow(f.dir, 'surface', { baseline_id: 'before' });
+  assert.deepEqual(surface.deleted, [tracked]);
+  assert.deepEqual(surface.modified, [restored]);
+  assert.deepEqual(surface.candidate_files, sorted([tracked, restored]));
+  assert.ok(surface.violations.some(({ type, path }) => type === 'out_of_surface' && path === unignored));
+});
+
+test('pre-existing baselines with git-ignored paths stay CLEAN without rewriting flow.json', (t) => {
+  const f = wideScopeFixture(t);
+  execFileSync('git', ['init', '-q'], { cwd: f.root });
+  writeFileAt(join(f.root, '.gitignore'), '.react-router/\ntarget/\n');
+  const report = writeFileAt(join(f.root, 'core/target/surefire-reports/TEST-AppTest.xml'), 'old\n');
+  const types = writeFileAt(join(f.root, '.react-router/types/route.ts'), 'old\n');
+  recordWorkflow(f.dir, 'baseline', { label: 'legacy' });
+
+  const flowPath = join(f.dir, 'flow.json');
+  const receipt = JSON.parse(readFileSync(flowPath, 'utf8'));
+  receipt.baselines[0].records = [...receipt.baselines[0].records, [report, 'present', sha256('old\n')], [types, 'present', sha256('old\n')]]
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  writeFileSync(flowPath, JSON.stringify(receipt, null, 2) + '\n');
+  const receiptBefore = readFileSync(flowPath, 'utf8');
+
+  writeFileSync(report, 'new\n');
+  rmSync(types);
+  writeFileAt(join(f.root, 'core/target/surefire-reports/TEST-NewTest.xml'), 'new\n');
+  const deliverable = writeFileAt(join(f.root, 'src/app.js'), 'export const app = 1;\n');
+
+  const surface = checkWorkflow(f.dir, 'surface', { baseline_id: 'legacy' });
+  assert.equal(surface.surface_status, 'CLEAN');
+  assert.deepEqual(surface.violations, []);
+  assert.deepEqual(surface.created, [deliverable]);
+  assert.deepEqual(surface.modified, []);
+  assert.deepEqual(surface.deleted, []);
+  assert.deepEqual(surface.candidate_files, [deliverable]);
+  assert.equal(readFileSync(flowPath, 'utf8'), receiptBefore);
+});
+
+test('non-Git workspaces ignore .gitignore files and scan normally', (t) => {
+  const f = wideScopeFixture(t);
+  const gitignore = writeFileAt(join(f.root, '.gitignore'), 'target/\n*.tmp\n');
+  const existing = writeFileAt(join(f.root, 'core/target/pre.txt'), 'before\n');
+  recordWorkflow(f.dir, 'baseline', { label: 'non-git' });
+  const baseline = JSON.parse(readFileSync(join(f.dir, 'flow.json'), 'utf8')).baselines.at(-1);
+  assert.deepEqual(baseline.records.map(([path]) => path), sorted([gitignore, existing]));
+
+  const created = writeFileAt(join(f.root, 'core/target/new.txt'), 'after\n');
+  const tmpFile = writeFileAt(join(f.root, 'src/draft.tmp'), 'tmp\n');
+  const surface = checkWorkflow(f.dir, 'surface', { baseline_id: 'non-git' });
+  assert.equal(surface.surface_status, 'VIOLATIONS');
+  assert.ok(surface.violations.some(({ type, path }) => type === 'out_of_surface' && path === created));
+  assert.deepEqual(surface.candidate_files, [tmpFile]);
 });
 
 test('workflow-check opt-in guard reads .pi/extensions.json', async (t) => {

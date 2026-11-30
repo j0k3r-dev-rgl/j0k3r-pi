@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /** Local Planned Workflow checks. No dependencies, sandbox, or inferred consent. */
+import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, readlinkSync, writeFileSync, renameSync, unlinkSync, mkdirSync, rmdirSync } from 'node:fs';
+import { devNull } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -88,6 +90,49 @@ function boundary(pattern) {
   return { path: resolve(path), tree: pattern.endsWith('/**') };
 }
 const covered = (path, item) => item.tree ? inside(item.path, path) : path === item.path;
+function createGitIgnoreFilter(root) {
+  const probe = spawnSync('git', ['-C', root, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', shell: false });
+  if (probe.error || probe.status !== 0) {
+    return { filterIgnored: () => new Set() };
+  }
+  const topLevel = resolve(probe.stdout.trim());
+  const runCheck = (relPaths) => spawnSync(
+    'git',
+    ['-C', topLevel, '-c', `core.excludesFile=${devNull}`, '-c', 'core.fsmonitor=false', 'check-ignore', '-z', '--stdin'],
+    { input: relPaths.join('\0') + '\0', encoding: 'utf8', shell: false, maxBuffer: 16 * 1024 * 1024 },
+  );
+  function filterIgnored(absPaths) {
+    const relToAbs = new Map();
+    for (const absPath of absPaths) {
+      if (absPath === topLevel || !inside(topLevel, absPath)) continue;
+      const rel = relative(topLevel, absPath).split(sep).join('/');
+      if (rel) relToAbs.set(rel, absPath);
+    }
+    if (!relToAbs.size) return new Set();
+    const relList = [...relToAbs.keys()];
+    const result = runCheck(relList);
+    if (!result.error && (result.status === 0 || result.status === 1)) {
+      const ignored = new Set();
+      if (result.status === 0) {
+        for (const rel of result.stdout.split('\0')) {
+          const abs = relToAbs.get(rel);
+          if (abs) ignored.add(abs);
+        }
+      }
+      return ignored;
+    }
+    const ignored = new Set();
+    for (const rel of relList) {
+      const single = runCheck([rel]);
+      if (!single.error && single.status === 0) {
+        const abs = relToAbs.get(rel);
+        if (abs) ignored.add(abs);
+      }
+    }
+    return ignored;
+  }
+  return { filterIgnored };
+}
 function planAt(dir) {
   const raw = bytes(join(dir, 'plan.md'));
   const text = raw.toString('utf8');
@@ -488,7 +533,7 @@ function baselineRootsFor(plan) {
   ));
   return pruned.map(boundaryString).sort(compareStrings);
 }
-function scanBoundaryRoots(rootPatterns, dir, plan, maxFiles = MAX_BASELINE_FILES) {
+function scanBoundaryRoots(rootPatterns, dir, plan, maxFiles = MAX_BASELINE_FILES, gitIgnore = createGitIgnoreFilter(plan.root)) {
   const openspecDir = join(plan.root, 'openspec');
   const openspecExplicit = plan.writable.some((w) => inside(openspecDir, w.path));
   const recordsMap = new Map();
@@ -506,9 +551,15 @@ function scanBoundaryRoots(rootPatterns, dir, plan, maxFiles = MAX_BASELINE_FILE
     return false;
   }
   function walkDir(dirPath) {
+    const candidates = [];
     for (const entryName of readdirSync(dirPath).sort(compareStrings)) {
       const entryPath = join(dirPath, entryName);
       if (shouldSkip(entryPath, entryName)) continue;
+      candidates.push(entryPath);
+    }
+    const ignored = gitIgnore.filterIgnored(candidates);
+    for (const entryPath of candidates) {
+      if (ignored.has(entryPath)) continue;
       const stat = lstatSync(entryPath);
       if (stat.isSymbolicLink()) {
         addRecord(entryPath, 'symlink', sha(readlinkSync(entryPath)));
@@ -519,9 +570,11 @@ function scanBoundaryRoots(rootPatterns, dir, plan, maxFiles = MAX_BASELINE_FILE
       }
     }
   }
-  for (const pattern of rootPatterns) {
-    const item = boundary(pattern);
+  const items = rootPatterns.map(boundary);
+  const ignoredRoots = gitIgnore.filterIgnored(items.map((item) => item.path));
+  for (const item of items) {
     if (shouldSkip(item.path, basename(item.path))) continue;
+    if (ignoredRoots.has(item.path)) continue;
     safePath(dirname(item.path), true);
     let stat;
     try {
@@ -618,11 +671,13 @@ function surfaceOf(receipt, dir, plan, options, hooks) {
     fail(`Stale baseline ${selected.id}: plan.md changed since baseline capture`);
   }
   const maxFiles = hooks?.maxBaselineFiles ?? MAX_BASELINE_FILES;
-  const currentRecords = scanBoundaryRoots(selected.roots, dir, plan, maxFiles);
+  const gitIgnore = createGitIgnoreFilter(plan.root);
+  const currentRecords = scanBoundaryRoots(selected.roots, dir, plan, maxFiles, gitIgnore);
   const currentContracts = plan.contracts.length ? scanContractEntries(plan) : [];
   const beforeMap = new Map(selected.records.map((r) => [r[0], [r[1], r[2]]]));
   const afterMap = new Map(currentRecords.map((r) => [r[0], [r[1], r[2]]]));
   const allPaths = [...new Set([...beforeMap.keys(), ...afterMap.keys()])].sort(compareStrings);
+  const ignoredPaths = gitIgnore.filterIgnored(allPaths);
   const created = [];
   const modified = [];
   const deleted = [];
@@ -639,6 +694,7 @@ function surfaceOf(receipt, dir, plan, options, hooks) {
     const before = beforeMap.get(path) ?? ['absent', ''];
     const after = afterMap.get(path) ?? ['absent', ''];
     if (before[0] === after[0] && before[1] === after[1]) continue;
+    if (ignoredPaths.has(path)) continue;
     const change = before[0] === 'absent' ? 'created' : after[0] === 'absent' ? 'deleted' : 'modified';
     if (change === 'created') created.push(path);
     else if (change === 'modified') modified.push(path);
