@@ -3,7 +3,7 @@ import { decodeScope } from '../identity.ts';
 import type { AdmittedMemory } from './types.ts';
 import { encodeSearchCursor, RETRIEVAL_PROFILE_VERSION } from './cursor.ts';
 
-export const MAX_MEMORIES_PER_PAGE = 5;
+export const MAX_MEMORIES_PER_PAGE = 8;
 export const MAX_ENVELOPE_BYTES = 6144;
 
 export interface PageFormatOptions {
@@ -39,6 +39,51 @@ function truncateCodePoints(text: string, maxCodePoints: number): { text: string
     text: codePoints.slice(0, maxCodePoints).join('') + '...',
     truncated: true,
   };
+}
+
+function stripLeadingTitleFromChunk(
+  chunkText: string,
+  chunkIndex: number,
+  title: string,
+): { text: string; offsetDelta: number } {
+  if (chunkIndex === 0 && title.length > 0) {
+    const prefix = `${title}\n`;
+    if (chunkText.startsWith(prefix)) {
+      const stripped = chunkText.slice(prefix.length);
+      if (stripped.trim().length > 0) {
+        return { text: stripped, offsetDelta: prefix.length };
+      }
+    }
+  }
+  return { text: chunkText, offsetDelta: 0 };
+}
+
+function extractCenteredTermExcerpt(
+  text: string,
+  meaningfulTerms: string[],
+  maxCodePoints: number,
+): { excerpt: string; startChar: number; endChar: number } | null {
+  const lower = text.toLowerCase();
+  for (const term of meaningfulTerms) {
+    const matchIdx = lower.indexOf(term);
+    if (matchIdx === -1) continue;
+
+    const codePoints = Array.from(text);
+    const matchCpIdx = Array.from(text.slice(0, matchIdx)).length;
+    const windowStartCp = Math.max(0, matchCpIdx - 20);
+    const windowEndCp = Math.min(codePoints.length, windowStartCp + maxCodePoints);
+    const rawSlice = codePoints.slice(windowStartCp, windowEndCp).join('');
+    const hasPrefix = windowStartCp > 0;
+    const hasSuffix = windowEndCp < codePoints.length;
+    const excerpt = `${hasPrefix ? '...' : ''}${rawSlice}${hasSuffix ? '...' : ''}`;
+    const startChar = codePoints.slice(0, windowStartCp).join('').length;
+    return {
+      excerpt,
+      startChar,
+      endChar: startChar + rawSlice.length,
+    };
+  }
+  return null;
 }
 
 function extractLexicalExcerpt(
@@ -116,11 +161,43 @@ export function formatSearchPage(options: PageFormatOptions): SearchResultEnvelo
     let excerptEnd = 0;
 
     if (mem.best_chunk) {
-      const { text: truncatedChunk } = truncateCodePoints(mem.best_chunk.chunk_text, 100);
-      excerptText = truncatedChunk;
-      excerptField = mem.best_chunk.start_char < mem.title.length ? 'title' : 'content';
-      excerptStart = mem.best_chunk.start_char;
-      excerptEnd = mem.best_chunk.end_char;
+      const { text: chunkBody, offsetDelta } = stripLeadingTitleFromChunk(
+        mem.best_chunk.chunk_text,
+        mem.best_chunk.chunk_index,
+        mem.title,
+      );
+      const chunkBaseStart = mem.best_chunk.start_char + offsetDelta;
+
+      const lexicalCenteredInChunk = mem.coverage !== undefined && meaningfulTerms.length > 0
+        ? extractCenteredTermExcerpt(chunkBody, meaningfulTerms, 100)
+        : null;
+
+      if (lexicalCenteredInChunk) {
+        excerptText = lexicalCenteredInChunk.excerpt;
+        excerptStart = chunkBaseStart + lexicalCenteredInChunk.startChar;
+        excerptEnd = chunkBaseStart + lexicalCenteredInChunk.endChar;
+        excerptField = offsetDelta > 0 || excerptStart >= mem.title.length ? 'content' : 'title';
+      } else if (mem.coverage !== undefined && meaningfulTerms.length > 0) {
+        const lexicalCenteredInContent = extractCenteredTermExcerpt(mem.content, meaningfulTerms, 100);
+        if (lexicalCenteredInContent) {
+          excerptText = lexicalCenteredInContent.excerpt;
+          excerptField = 'content';
+          excerptStart = lexicalCenteredInContent.startChar;
+          excerptEnd = lexicalCenteredInContent.endChar;
+        } else {
+          const { text: truncatedChunk } = truncateCodePoints(chunkBody, 100);
+          excerptText = truncatedChunk;
+          excerptField = offsetDelta > 0 || chunkBaseStart >= mem.title.length ? 'content' : 'title';
+          excerptStart = chunkBaseStart;
+          excerptEnd = mem.best_chunk.end_char;
+        }
+      } else {
+        const { text: truncatedChunk } = truncateCodePoints(chunkBody, 100);
+        excerptText = truncatedChunk;
+        excerptField = offsetDelta > 0 || chunkBaseStart >= mem.title.length ? 'content' : 'title';
+        excerptStart = chunkBaseStart;
+        excerptEnd = mem.best_chunk.end_char;
+      }
     } else {
       const lexExcerpt = extractLexicalExcerpt(mem.title, mem.content, meaningfulTerms);
       excerptText = lexExcerpt.excerpt;

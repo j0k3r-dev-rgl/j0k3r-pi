@@ -84,6 +84,24 @@ test('M3-A02: Compound identifiers match constituent segments ONLY when query re
   assert.deepEqual(compoundQuery, ['node:sqlite']);
   assert.equal(computeTextCoverage(compoundQuery, 'Using node with sqlite', 'Connecting node to sqlite'), 0);
   assert.equal(computeTextCoverage(compoundQuery, 'Storage engine', 'Using node:sqlite driver'), 1);
+
+  // Path and namespace segments (e.g., filenames and model IDs inside slash-delimited tokens)
+  assert.equal(
+    computeTextCoverage(getQueryMeaningfulTerms('ranking.ts'), 'Search fix', 'Updated src/search/ranking.ts'),
+    1,
+  );
+  assert.equal(
+    computeTextCoverage(getQueryMeaningfulTerms('ranking.ts'), 'Search fix', 'Updated ranking and ts files'),
+    0,
+  );
+  assert.equal(
+    computeTextCoverage(getQueryMeaningfulTerms('e5-small-v2'), 'Embeddings', 'Uses intfloat/e5-small-v2 locally'),
+    1,
+  );
+  assert.equal(
+    computeTextCoverage(getQueryMeaningfulTerms('memories.db'), 'Storage', 'Opened ~/.memory/memories.db read-only'),
+    1,
+  );
 });
 
 test('M3-A02: Safe parameterized FTS5 MATCH expression handles quotes, injection, and empty terms', () => {

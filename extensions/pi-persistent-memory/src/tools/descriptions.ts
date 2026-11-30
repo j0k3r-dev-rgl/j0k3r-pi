@@ -9,7 +9,7 @@ export const SAVE_TOOL_DESCRIPTION =
 export const SEARCH_TOOL_DESCRIPTION =
   'Search historical memory: hybrid (default, topical), semantic (concepts), fts5 (lexical identifiers/paths/errors, no embeddings), or graph (2-hop neighborhood <=20 entities). ' +
   'English query required for hybrid/semantic/fts5 (preserve technical literals). Graph requires known string entity_id from memory_entity (not integer memory ID) and omits query/cursor. ' +
-  'Project-local by default; global=true expands reads only. Returns <=5 excerpts per page; read selected IDs with memory_get and verify against current evidence. ' +
+  'Project-local by default; global=true expands reads only. Returns <=8 excerpts per page; read selected IDs with memory_get and verify against current evidence. ' +
   'Continue with returned next_cursor (same query, mode, global) and inspect actual_mode/warnings for fallback.';
 
 export const GET_TOOL_DESCRIPTION =

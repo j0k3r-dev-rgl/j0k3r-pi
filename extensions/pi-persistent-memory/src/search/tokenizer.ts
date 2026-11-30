@@ -49,14 +49,31 @@ export function extractTokens(text: string): string[] {
 }
 
 export function extractConstituentSegments(token: string): string[] {
-  if (/[\.\-\/:_]/.test(token)) {
-    const base = token.replace(/(?:\+{1,2}|#)$/, '');
-    const parts = base.split(/[\.\-\/:_]+/).filter(Boolean);
-    if (parts.length > 1) {
-      return parts;
+  if (!/[\.\-\/:_]/.test(token)) {
+    return [];
+  }
+
+  const segments = new Set<string>();
+
+  if (/[/:]/.test(token)) {
+    for (const seg of token.split(/[/:]+/)) {
+      if (seg && seg !== token) {
+        segments.add(seg);
+      }
     }
   }
-  return [];
+
+  const base = token.replace(/(?:\+{1,2}|#)$/, '');
+  const parts = base.split(/[\.\-\/:_]+/).filter(Boolean);
+  if (parts.length > 1) {
+    for (const part of parts) {
+      if (part !== token) {
+        segments.add(part);
+      }
+    }
+  }
+
+  return Array.from(segments);
 }
 
 export function getQueryMeaningfulTerms(query: string): string[] {

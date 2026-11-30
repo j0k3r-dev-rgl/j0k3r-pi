@@ -194,7 +194,7 @@ test('M3-A01: Scoped read selection and starvation prevention (>200 wrong-projec
       scope: otherProject,
       explicitGlobal: false,
     });
-    assert.equal(resOther.results.length, 5); // Page max is 5
+    assert.equal(resOther.results.length, 8); // Page max is 8
 
     // Explicit global search: sees records across projects
     const resGlobal = await service.search({
@@ -378,7 +378,7 @@ test('M3-A04: Pure FTS5 zero HTTP, hybrid lexical cosine >= 0.82 admission, and 
         { chunk_text: 'Database pooling', start_char: 0, end_char: 15, token_count: 4, vector: makeVectorWithCosine(0.83) },
       ]);
 
-      // Memory D: Matches lexical (contains 'database') but has chunk with cosine 0.75 (< 0.82 floor) -> EXCLUDED from hybrid!
+      // Memory D: Matches lexical (contains 'database') with low cosine 0.75 (< 0.82 floor)
       const mD = createMemory(db, {
         scopeKey,
         title: 'Memory D Lexical With Low Vector',
@@ -417,7 +417,8 @@ test('M3-A04: Pure FTS5 zero HTTP, hybrid lexical cosine >= 0.82 admission, and 
     assert.equal(clientCalls, 0, 'fts5 search must make zero calls to E5 client');
     assert.ok(ftsRes.results.length >= 3);
 
-    // 2. Hybrid mode: makes exactly 1 HTTP call, admits Memory A, B, C; excludes D
+    // 2. Hybrid mode on 1-term exact match: makes 1 HTTP call, admits A, B, C, and D (coverage=1.0),
+    // ranking Memory A highest via RRF because it matches both semantic and lexical branches.
     const hybridRes = await service.search({
       query: 'database',
       mode: 'hybrid',
@@ -428,11 +429,47 @@ test('M3-A04: Pure FTS5 zero HTTP, hybrid lexical cosine >= 0.82 admission, and 
 
     // Memory A (in both semantic and lexical) should rank highest due to RRF score fusion
     assert.equal(hybridRes.results[0].title, 'Memory A Database');
-    // Memory D excluded because cosine 0.75 < 0.82
-    assert.ok(!hybridRes.results.some((r) => r.title === 'Memory D Lexical With Low Vector'));
-    // Memory B and C present
+    // Memory B (semantic), C (lexical >= 0.82), and D (exact 1-term lexical match, canonical chunk) are all present
     assert.ok(hybridRes.results.some((r) => r.title === 'Memory B Vector Only'));
     assert.ok(hybridRes.results.some((r) => r.title === 'Memory C Lexical With Valid Vector'));
+    assert.ok(hybridRes.results.some((r) => r.title === 'Memory D Lexical With Low Vector'));
+
+    // 3. Hybrid mode on partial 2-term match (coverage = 0.5 < 1.0): still enforces 0.82 lexical cosine floor
+    const hybridPartialRes = await service.search({
+      query: 'database sharding',
+      mode: 'hybrid',
+      scope,
+    });
+    assert.equal(hybridPartialRes.status, 'ok');
+    assert.ok(hybridPartialRes.results.some((r) => r.title === 'Memory C Lexical With Valid Vector'));
+    assert.ok(
+      !hybridPartialRes.results.some((r) => r.title === 'Memory D Lexical With Low Vector'),
+      'Partial lexical match (coverage < 1.0) below 0.82 cosine floor must remain excluded',
+    );
+
+    // 4. Hybrid mode on 3+ term full lexical match (coverage = 1.0): admits exact match even below 0.82
+    const hybridFullLongRes = await service.search({
+      query: 'database legacy notes',
+      mode: 'hybrid',
+      scope,
+    });
+    assert.equal(hybridFullLongRes.status, 'ok');
+    assert.ok(
+      hybridFullLongRes.results.some((r) => r.title === 'Memory D Lexical With Low Vector'),
+      'Full 3+ term lexical match (coverage = 1.0) with canonical chunk must be admitted',
+    );
+
+    // 5. Hybrid mode on 3+ term partial lexical match (coverage < 1.0): still enforces 0.82 lexical cosine floor
+    const hybridPartialLongRes = await service.search({
+      query: 'database legacy cluster',
+      mode: 'hybrid',
+      scope,
+    });
+    assert.equal(hybridPartialLongRes.status, 'ok');
+    assert.ok(
+      !hybridPartialLongRes.results.some((r) => r.title === 'Memory D Lexical With Low Vector'),
+      'Partial 3+ term lexical match (coverage < 1.0) below 0.82 cosine floor must remain excluded',
+    );
   } finally {
     cleanup();
   }
@@ -525,7 +562,7 @@ test('M3-A06: Cursor validation, tamper rejection, and dataset fingerprint consi
       activateSession(db, 'sess-a', scopeAKey, 'normal');
       activateSession(db, 'sess-b', scopeBKey, 'normal');
 
-      for (let i = 0; i < 7; i++) {
+      for (let i = 0; i < 10; i++) {
         const m = createMemory(db, {
           scopeKey: scopeAKey,
           title: `Item A ${i}`,
@@ -546,7 +583,7 @@ test('M3-A06: Cursor validation, tamper rejection, and dataset fingerprint consi
       scope: scopeA,
     });
 
-    assert.equal(page1.results.length, 5);
+    assert.equal(page1.results.length, 8);
     assert.equal(page1.has_more, true);
     assert.ok(page1.next_cursor);
 
@@ -556,7 +593,7 @@ test('M3-A06: Cursor validation, tamper rejection, and dataset fingerprint consi
     const decoded = decodeSearchCursor(cursorStr);
     assert.equal(decoded.op, 'search');
     assert.equal(decoded.scope_key, scopeAKey);
-    assert.equal(decoded.offset, 5);
+    assert.equal(decoded.offset, 8);
 
     // Page 2 using valid cursor succeeds
     const page2 = await service.search({
@@ -635,7 +672,7 @@ test('M3-A06: Cursor validation, tamper rejection, and dataset fingerprint consi
   }
 });
 
-test('M3-A07: Result envelope byte budget <= 6144 bytes, <= 5 memories, Unicode safe excerpts, and display abbreviation', async () => {
+test('M3-A07: Result envelope byte budget <= 6144 bytes, <= 8 memories, Unicode safe excerpts, and display abbreviation', async () => {
   const { dbPath, cleanup } = createTempDb();
   try {
     const scope: Scope = { kind: 'project', project: 'envelope-app' };
@@ -655,8 +692,8 @@ test('M3-A07: Result envelope byte budget <= 6144 bytes, <= 5 memories, Unicode 
         sessionId: 'sess-env',
       });
 
-      // Create 6 more memories
-      for (let i = 0; i < 6; i++) {
+      // Create 9 more memories (10 total)
+      for (let i = 0; i < 9; i++) {
         createMemory(db, {
           scopeKey,
           title: `Envelope test memory ${i}`,
@@ -674,8 +711,9 @@ test('M3-A07: Result envelope byte budget <= 6144 bytes, <= 5 memories, Unicode 
       scope,
     });
 
-    // 1. Memories per page <= 5
-    assert.ok(page1.results.length <= 5);
+    // 1. Memories per page <= 8
+    assert.ok(page1.results.length <= 8);
+    assert.equal(page1.results.length, 8);
 
     // 2. Entire JSON serialized envelope strictly <= 6144 bytes
     const serialized = JSON.stringify(page1);
@@ -851,8 +889,8 @@ test('M3-A06: Same-content reindex changing vector blobs expires search cursor',
     withDatabase(dbPath, (db) => {
       activateSession(db, 'sess-reindex', scopeKey, 'normal');
 
-      // Create 6 memories so pagination cursor is produced
-      for (let i = 0; i < 6; i++) {
+      // Create 9 memories so pagination cursor is produced (page max is 8)
+      for (let i = 0; i < 9; i++) {
         const m = createMemory(db, {
           scopeKey,
           title: `Reindex Item ${i}`,
@@ -1103,6 +1141,378 @@ test('M3-A01, M3-A03 & M3-A04: Incompatible synthetic model revision v2 must be 
     assert.equal(resFts.status, 'ok');
     assert.ok(resFts.results.some((r) => r.title === 'Canonical Lexical Specifications'));
     assert.ok(resFts.results.some((r) => r.title === 'Synthetic v2 Lexical Specifications'));
+  } finally {
+    cleanup();
+  }
+});
+
+test('Hybrid short exact lexical queries return FTS5 matches when semantic yields 0 hits and emit no false candidate_budget_reached warning', async () => {
+  const { dbPath, cleanup } = createTempDb();
+  try {
+    const scope: Scope = { kind: 'project', project: 'hybrid-short-app' };
+    const scopeKey = encodeScope(scope);
+
+    withDatabase(dbPath, (db) => {
+      activateSession(db, 'sess-short', scopeKey, 'normal');
+
+      // Seed 210 unrelated memories below semantic floor (0.78 < 0.86) to verify no false budget warning
+      for (let i = 0; i < 210; i++) {
+        const m = createMemory(db, {
+          scopeKey,
+          title: `Unrelated Note ${i}`,
+          content: `Background project note number ${i} about general workflows`,
+          type: 'note',
+          sessionId: 'sess-short',
+        });
+        publishCanonicalVectors(db, m.id, 1, [
+          { chunk_text: `Background project note ${i}`, start_char: 0, end_char: 20, token_count: 4, vector: makeVectorWithCosine(0.78) },
+        ]);
+      }
+
+      // Two exact lexical hits for "kernel" whose E5 cosine scores are below both 0.86 and 0.82
+      const mKernel1 = createMemory(db, {
+        scopeKey,
+        title: 'Kernel boot nouveau fix',
+        content: 'Debian kernel 6.12 boots cleanly when nouveau is blocked via kernel parameters',
+        type: 'lesson',
+        sessionId: 'sess-short',
+      });
+      publishCanonicalVectors(db, mKernel1.id, 1, [
+        { chunk_text: 'Debian kernel 6.12 boots cleanly', start_char: 0, end_char: 32, token_count: 6, vector: makeVectorWithCosine(0.805) },
+      ]);
+
+      const mKernel2 = createMemory(db, {
+        scopeKey,
+        title: 'Local toolchain facts',
+        content: 'Host uses Debian 13 trixie with kernel 6.12 and Docker',
+        type: 'note',
+        sessionId: 'sess-short',
+      });
+      publishCanonicalVectors(db, mKernel2.id, 1, [
+        { chunk_text: 'Host uses Debian 13 trixie with kernel 6.12', start_char: 0, end_char: 43, token_count: 8, vector: makeVectorWithCosine(0.766) },
+      ]);
+
+      // Exact 2-term match ("debian" + "nouveau") below 0.82 should also be admitted
+      const mTwoTerm = createMemory(db, {
+        scopeKey,
+        title: 'Nouveau blacklist note',
+        content: 'Blocked nouveau driver on Debian workstation',
+        type: 'note',
+        sessionId: 'sess-short',
+      });
+      publishCanonicalVectors(db, mTwoTerm.id, 1, [
+        { chunk_text: 'Blocked nouveau driver on Debian workstation', start_char: 0, end_char: 44, token_count: 6, vector: makeVectorWithCosine(0.74) },
+      ]);
+    });
+
+    const client = mockClientWithVector(BASE_QUERY_VECTOR);
+    const service = new SearchService(dbPath, client);
+
+    // 1-term hybrid search: 0 semantic hits (>= 0.86), 213 total chunks (>= 200),
+    // must return both exact FTS5 matches ordered by BM25/RRF and ZERO candidate_budget_reached warning!
+    const resKernel = await service.search({
+      query: 'kernel',
+      mode: 'hybrid',
+      scope,
+    });
+    assert.equal(resKernel.status, 'ok');
+    assert.equal(resKernel.results.length, 2);
+    assert.equal(resKernel.results[0].title, 'Kernel boot nouveau fix');
+    assert.equal(resKernel.results[1].title, 'Local toolchain facts');
+    assert.ok(
+      !resKernel.warnings.includes('candidate_budget_reached'),
+      'Zero semantic hits above 0.86 must not emit candidate_budget_reached even with >200 chunks in scope',
+    );
+
+    // 2-term exact match (coverage = 1.0): admits both records containing both "debian" and "nouveau",
+    // excludes "Local toolchain facts" which only matches "debian" (coverage = 0.5 < 1.0 and cosine 0.766 < 0.82)
+    const resTwoTerm = await service.search({
+      query: 'debian nouveau',
+      mode: 'hybrid',
+      scope,
+    });
+    assert.equal(resTwoTerm.status, 'ok');
+    assert.equal(resTwoTerm.results.length, 2);
+    assert.ok(resTwoTerm.results.some((r) => r.title === 'Kernel boot nouveau fix'));
+    assert.ok(resTwoTerm.results.some((r) => r.title === 'Nouveau blacklist note'));
+    assert.ok(!resTwoTerm.results.some((r) => r.title === 'Local toolchain facts'));
+    assert.ok(!resTwoTerm.warnings.includes('candidate_budget_reached'));
+  } finally {
+    cleanup();
+  }
+});
+
+test('candidate_budget_reached triggers only when admissible candidates strictly exceed budget (200 semantic / 100 lexical)', async () => {
+  const { dbPath, cleanup } = createTempDb();
+  try {
+    const scopeSemanticExact: Scope = { kind: 'project', project: 'budget-sem-200' };
+    const scopeSemanticOver: Scope = { kind: 'project', project: 'budget-sem-201' };
+    const scopeLexExact: Scope = { kind: 'project', project: 'budget-lex-100' };
+    const scopeLexOver: Scope = { kind: 'project', project: 'budget-lex-101' };
+
+    withDatabase(dbPath, (db) => {
+      for (const [s, sid] of [
+        [scopeSemanticExact, 'sess-b1'],
+        [scopeSemanticOver, 'sess-b2'],
+        [scopeLexExact, 'sess-b3'],
+        [scopeLexOver, 'sess-b4'],
+      ] as const) {
+        activateSession(db, sid, encodeScope(s), 'normal');
+      }
+
+      // Exactly 200 admissible chunks (>= 0.86) + 20 below floor (0.75)
+      for (let i = 0; i < 200; i++) {
+        const m = createMemory(db, {
+          scopeKey: encodeScope(scopeSemanticExact),
+          title: `Exact Sem ${i}`,
+          content: `Admissible semantic memory ${i}`,
+          type: 'note',
+          sessionId: 'sess-b1',
+        });
+        publishCanonicalVectors(db, m.id, 1, [
+          { chunk_text: `Admissible semantic memory ${i}`, start_char: 0, end_char: 20, token_count: 4, vector: makeVectorWithCosine(0.90) },
+        ]);
+      }
+      for (let i = 0; i < 20; i++) {
+        const m = createMemory(db, {
+          scopeKey: encodeScope(scopeSemanticExact),
+          title: `Low Sem ${i}`,
+          content: `Below floor semantic memory ${i}`,
+          type: 'note',
+          sessionId: 'sess-b1',
+        });
+        publishCanonicalVectors(db, m.id, 1, [
+          { chunk_text: `Below floor semantic memory ${i}`, start_char: 0, end_char: 20, token_count: 4, vector: makeVectorWithCosine(0.75) },
+        ]);
+      }
+
+      // 201 admissible chunks (>= 0.86) -> must trigger candidate_budget_reached
+      for (let i = 0; i < 201; i++) {
+        const m = createMemory(db, {
+          scopeKey: encodeScope(scopeSemanticOver),
+          title: `Over Sem ${i}`,
+          content: `Admissible overflow semantic memory ${i}`,
+          type: 'note',
+          sessionId: 'sess-b2',
+        });
+        publishCanonicalVectors(db, m.id, 1, [
+          { chunk_text: `Admissible overflow semantic memory ${i}`, start_char: 0, end_char: 20, token_count: 4, vector: makeVectorWithCosine(0.90) },
+        ]);
+      }
+
+      // Exactly 100 lexical matches -> must NOT trigger candidate_budget_reached
+      for (let i = 0; i < 100; i++) {
+        createMemory(db, {
+          scopeKey: encodeScope(scopeLexExact),
+          title: `Exact Lex ${i}`,
+          content: `Contains exacttoken number ${i}`,
+          type: 'note',
+          sessionId: 'sess-b3',
+        });
+      }
+
+      // 101 lexical matches -> must trigger candidate_budget_reached
+      for (let i = 0; i < 101; i++) {
+        createMemory(db, {
+          scopeKey: encodeScope(scopeLexOver),
+          title: `Over Lex ${i}`,
+          content: `Contains overtoken number ${i}`,
+          type: 'note',
+          sessionId: 'sess-b4',
+        });
+      }
+    });
+
+    const client = mockClientWithVector(BASE_QUERY_VECTOR);
+    const service = new SearchService(dbPath, client);
+
+    const sem200 = await service.search({ query: 'admissible', mode: 'semantic', scope: scopeSemanticExact });
+    assert.equal(sem200.status, 'ok');
+    assert.ok(!sem200.warnings.includes('candidate_budget_reached'), 'Exactly 200 admissible chunks must not warn');
+
+    const sem201 = await service.search({ query: 'admissible', mode: 'semantic', scope: scopeSemanticOver });
+    assert.equal(sem201.status, 'ok');
+    assert.ok(sem201.warnings.includes('candidate_budget_reached'), '201 admissible chunks must warn');
+
+    const lex100 = await service.search({ query: 'exacttoken', mode: 'fts5', scope: scopeLexExact });
+    assert.equal(lex100.status, 'ok');
+    assert.ok(!lex100.warnings.includes('candidate_budget_reached'), 'Exactly 100 lexical hits must not warn');
+
+    const lex101 = await service.search({ query: 'overtoken', mode: 'fts5', scope: scopeLexOver });
+    assert.equal(lex101.status, 'ok');
+    assert.ok(lex101.warnings.includes('candidate_budget_reached'), '101 lexical hits must warn');
+  } finally {
+    cleanup();
+  }
+});
+
+test('Hybrid RRF weights session_summary at 0.75x so durable memories outrank checkpoints on equal footing without losing recall', async () => {
+  const { dbPath, cleanup } = createTempDb();
+  try {
+    const scope: Scope = { kind: 'project', project: 'summary-weight-app' };
+    const scopeKey = encodeScope(scope);
+
+    withDatabase(dbPath, (db) => {
+      activateSession(db, 'sess-sw', scopeKey, 'normal');
+
+      // Checkpoint (session_summary) with slightly higher semantic rank (0.91) and lexical match
+      const mSummary = createMemory(db, {
+        scopeKey,
+        title: 'Supervisor continuity checkpoint',
+        content: 'Session checkpoint mentioning postgres docker migration and many other topics',
+        type: 'session_summary',
+        sessionId: 'sess-sw',
+      });
+      publishCanonicalVectors(db, mSummary.id, 1, [
+        { chunk_text: 'Session checkpoint mentioning postgres docker migration', start_char: 0, end_char: 55, token_count: 8, vector: makeVectorWithCosine(0.91) },
+      ]);
+
+      // Durable decision also matching both semantic (0.90) and lexical
+      const mDecision = createMemory(db, {
+        scopeKey,
+        title: 'Postgres Docker port mapping decision',
+        content: 'Local stack uses postgres docker migration scripts on port 5432',
+        type: 'decision',
+        sessionId: 'sess-sw',
+      });
+      publishCanonicalVectors(db, mDecision.id, 1, [
+        { chunk_text: 'Local stack uses postgres docker migration scripts', start_char: 0, end_char: 50, token_count: 8, vector: makeVectorWithCosine(0.90) },
+      ]);
+
+      // Another summary that is the ONLY match for a distinct topic (must still be returned)
+      const mOnlySummary = createMemory(db, {
+        scopeKey,
+        title: 'Unique checkpoint summary',
+        content: 'Recorded exclusive zebratoken milestone in continuity log',
+        type: 'session_summary',
+        sessionId: 'sess-sw',
+      });
+      publishCanonicalVectors(db, mOnlySummary.id, 1, [
+        { chunk_text: 'Recorded exclusive zebratoken milestone', start_char: 0, end_char: 39, token_count: 5, vector: makeVectorWithCosine(0.75) },
+      ]);
+    });
+
+    const client = mockClientWithVector(BASE_QUERY_VECTOR);
+    const service = new SearchService(dbPath, client);
+
+    // Dual-branch competition: durable decision ranks ahead of session_summary
+    const resCompete = await service.search({
+      query: 'postgres docker migration',
+      mode: 'hybrid',
+      scope,
+    });
+    assert.equal(resCompete.status, 'ok');
+    assert.equal(resCompete.results.length, 2);
+    assert.equal(resCompete.results[0].title, 'Postgres Docker port mapping decision');
+    assert.equal(resCompete.results[1].title, 'Supervisor continuity checkpoint');
+
+    // Exclusive summary match using an orthogonal query vector (so mSummary/mDecision have 0 cosine):
+    // still returned cleanly via FTS5 (zero recall loss)
+    const orthogonalQueryVector = new Array(CANONICAL_DIMENSIONS).fill(0);
+    orthogonalQueryVector[2] = 1;
+    const onlySummaryService = new SearchService(dbPath, mockClientWithVector(orthogonalQueryVector));
+    const resOnly = await onlySummaryService.search({
+      query: 'zebratoken',
+      mode: 'hybrid',
+      scope,
+    });
+    assert.equal(resOnly.status, 'ok');
+    assert.equal(resOnly.results.length, 1);
+    assert.equal(resOnly.results[0].title, 'Unique checkpoint summary');
+  } finally {
+    cleanup();
+  }
+});
+
+test('Hybrid lexical hits center excerpts around matched terms even when best_chunk starts elsewhere or lacks the term', async () => {
+  const { dbPath, cleanup } = createTempDb();
+  try {
+    const scope: Scope = { kind: 'project', project: 'excerpt-center-app' };
+    const scopeKey = encodeScope(scope);
+
+    withDatabase(dbPath, (db) => {
+      activateSession(db, 'sess-exc', scopeKey, 'normal');
+
+      // Case 1: best_chunk starts with 160 chars of URL/preamble before the matched term "kernel"
+      const preamble = 'https://bugzilla.redhat.com/show_bug.cgi?id=1234567890 ' + 'x'.repeat(110) + ' ';
+      const targetSentence = 'Verify /proc/cmdline and kernel 6.12.118 after reboot.';
+      const content1 = `${preamble}${targetSentence}`;
+      const m1 = createMemory(db, {
+        scopeKey,
+        title: 'MX110 boot notes',
+        content: content1,
+        type: 'lesson',
+        sessionId: 'sess-exc',
+      });
+      publishCanonicalVectors(db, m1.id, 1, [
+        { chunk_text: content1, start_char: 0, end_char: content1.length, token_count: 40, vector: makeVectorWithCosine(0.80) },
+      ]);
+
+      // Case 2: best_chunk is chunk 1 (no "nouveau"), while chunk 0 contains "nouveau"
+      const chunk0 = 'Blocked nouveau driver on Debian 6.12 to avoid black screen.';
+      const chunk1 = 'Unrelated appendix notes about log rotation and journal disk limits.';
+      const content2 = `${chunk0}\n${chunk1}`;
+      const m2 = createMemory(db, {
+        scopeKey,
+        title: 'Driver blacklist guide',
+        content: content2,
+        type: 'note',
+        sessionId: 'sess-exc',
+      });
+      publishCanonicalVectors(db, m2.id, 1, [
+        { chunk_text: chunk0, start_char: 0, end_char: chunk0.length, token_count: 12, vector: makeVectorWithCosine(0.75) },
+        { chunk_text: chunk1, start_char: chunk0.length + 1, end_char: content2.length, token_count: 12, vector: makeVectorWithCosine(0.81) },
+      ]);
+    });
+
+    const client = mockClientWithVector(BASE_QUERY_VECTOR);
+    const service = new SearchService(dbPath, client);
+
+    const res1 = await service.search({ query: 'kernel', mode: 'hybrid', scope });
+    assert.equal(res1.status, 'ok');
+    assert.equal(res1.results.length, 1);
+    assert.ok(
+      res1.results[0].excerpt.toLowerCase().includes('kernel'),
+      `Expected hybrid excerpt to center around "kernel", got: ${res1.results[0].excerpt}`,
+    );
+
+    const res2 = await service.search({ query: 'nouveau', mode: 'hybrid', scope });
+    assert.equal(res2.status, 'ok');
+    assert.equal(res2.results.length, 1);
+    assert.ok(
+      res2.results[0].excerpt.toLowerCase().includes('nouveau'),
+      `Expected hybrid excerpt to fall back to matching lexical content for "nouveau", got: ${res2.results[0].excerpt}`,
+    );
+
+    // Case 3: chunk_index 0 starts with `${title}\n${content}` -> excerpt must strip repeated title prefix
+    const title3 = 'pihud HUD presence bridge hides consumer widgets';
+    const body3 = 'Convention: presence socket suppresses duplicate consumer status rows.';
+    withDatabase(dbPath, (db) => {
+      const m3 = createMemory(db, {
+        scopeKey,
+        title: title3,
+        content: body3,
+        type: 'convention',
+        sessionId: 'sess-exc',
+      });
+      const passage3 = `${title3}\n${body3}`;
+      publishCanonicalVectors(db, m3.id, 1, [
+        { chunk_text: passage3, start_char: 0, end_char: passage3.length, token_count: 16, vector: makeVectorWithCosine(0.90) },
+      ]);
+    });
+
+    const res3 = await service.search({ query: 'pihud HUD', mode: 'hybrid', scope });
+    assert.equal(res3.status, 'ok');
+    const hit3 = res3.results.find((r) => r.title === title3);
+    assert.ok(hit3, 'Expected pihud memory in hybrid results');
+    assert.ok(
+      !hit3!.excerpt.startsWith(title3),
+      `Expected chunk 0 excerpt not to repeat the title, got: ${hit3!.excerpt}`,
+    );
+    assert.ok(
+      hit3!.excerpt.includes('Convention: presence socket'),
+      `Expected excerpt to show body content directly, got: ${hit3!.excerpt}`,
+    );
   } finally {
     cleanup();
   }

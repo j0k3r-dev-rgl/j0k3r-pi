@@ -4,7 +4,7 @@ import type { Scope } from '../types.ts';
 import { encodeScope } from '../identity.ts';
 import type { SearchCursorData, SearchMode } from './types.ts';
 
-export const RETRIEVAL_PROFILE_VERSION = 1;
+export const RETRIEVAL_PROFILE_VERSION = 2;
 
 export function hashSearchQuery(query: string): string {
   const normalized = query.trim().toLowerCase();

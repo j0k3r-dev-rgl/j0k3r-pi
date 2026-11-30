@@ -18,6 +18,7 @@ export interface RankingResult {
 }
 
 const RRF_K = 60;
+const SESSION_SUMMARY_RRF_WEIGHT = 0.75;
 const SEMANTIC_SIMILARITY_FLOOR = 0.86;
 const HYBRID_LEXICAL_COSINE_FLOOR = 0.82;
 const LEXICAL_COVERAGE_FLOOR = 0.35;
@@ -53,34 +54,39 @@ export function executeSemanticSearch(
   const queryVectorBuffer = vectorToBuffer(vector);
 
   const sql = `
-    SELECT
-      c.id AS chunk_id,
-      c.memory_id,
-      c.chunk_index,
-      c.chunk_text,
-      c.start_char,
-      c.end_char,
-      c.token_count,
-      c.content_version,
-      m.title,
-      m.content,
-      m.scope_key,
-      m.type,
-      m.updated_at,
-      vec_distance_cosine(v.embedding, ?) AS distance
-    FROM chunks c
-    JOIN memories m ON m.id = c.memory_id
-    JOIN memory_vectors v ON v.rowid = c.id
-    WHERE m.deleted_at IS NULL
-      AND m.indexing_status = 'indexed'
-      AND c.content_version = m.content_version
-      AND c.model_id = ?
-      AND c.model_revision = ?
-      AND c.dimensions = ?
-      AND c.normalized = 1
-      ${scopeSql}
-    ORDER BY distance ASC, m.id ASC, c.chunk_index ASC, c.id ASC
-    LIMIT ${MAX_VECTOR_CHUNKS_BUDGET};
+    WITH scored AS (
+      SELECT
+        c.id AS chunk_id,
+        c.memory_id,
+        c.chunk_index,
+        c.chunk_text,
+        c.start_char,
+        c.end_char,
+        c.token_count,
+        c.content_version,
+        m.title,
+        m.content,
+        m.scope_key,
+        m.type,
+        m.updated_at,
+        vec_distance_cosine(v.embedding, ?) AS distance
+      FROM chunks c
+      JOIN memories m ON m.id = c.memory_id
+      JOIN memory_vectors v ON v.rowid = c.id
+      WHERE m.deleted_at IS NULL
+        AND m.indexing_status = 'indexed'
+        AND c.content_version = m.content_version
+        AND c.model_id = ?
+        AND c.model_revision = ?
+        AND c.dimensions = ?
+        AND c.normalized = 1
+        ${scopeSql}
+    )
+    SELECT *
+    FROM scored
+    WHERE (1.0 - distance) >= ?
+    ORDER BY distance ASC, memory_id ASC, chunk_index ASC, chunk_id ASC
+    LIMIT ${MAX_VECTOR_CHUNKS_BUDGET + 1};
   `;
 
   const rows = db.prepare(sql).all(
@@ -89,6 +95,7 @@ export function executeSemanticSearch(
     CANONICAL_REVISION,
     CANONICAL_DIMENSIONS,
     ...scopeParams,
+    SEMANTIC_SIMILARITY_FLOOR,
   ) as Array<{
     chunk_id: number;
     memory_id: number;
@@ -106,7 +113,8 @@ export function executeSemanticSearch(
     distance: number;
   }>;
 
-  const candidateBudgetReached = rows.length === MAX_VECTOR_CHUNKS_BUDGET;
+  const candidateBudgetReached = rows.length > MAX_VECTOR_CHUNKS_BUDGET;
+  const budgetedRows = candidateBudgetReached ? rows.slice(0, MAX_VECTOR_CHUNKS_BUDGET) : rows;
 
   // Best-chunk deduplication per memory
   const memoryBest = new Map<number, {
@@ -116,7 +124,7 @@ export function executeSemanticSearch(
     chunkId: number;
   }>();
 
-  for (const row of rows) {
+  for (const row of budgetedRows) {
     const similarity = 1 - row.distance;
     if (similarity < SEMANTIC_SIMILARITY_FLOOR) {
       continue;
@@ -203,7 +211,7 @@ export function executeLexicalSearch(
         ${scopeSql}
         AND memory_literal_coverage(m.title, m.content, ?) >= ${LEXICAL_COVERAGE_FLOOR}
       ORDER BY bm25_rank ASC, m.id ASC
-      LIMIT ${MAX_LEXICAL_CANDIDATES_BUDGET};
+      LIMIT ${MAX_LEXICAL_CANDIDATES_BUDGET + 1};
     `;
     rows = db.prepare(sql).all(termsJson, ftsExpr, ...scopeParams, termsJson) as typeof rows;
   } else {
@@ -222,14 +230,15 @@ export function executeLexicalSearch(
         ${scopeSql}
         AND memory_literal_coverage(m.title, m.content, ?) >= ${LEXICAL_COVERAGE_FLOOR}
       ORDER BY m.id ASC
-      LIMIT ${MAX_LEXICAL_CANDIDATES_BUDGET};
+      LIMIT ${MAX_LEXICAL_CANDIDATES_BUDGET + 1};
     `;
     rows = db.prepare(sql).all(termsJson, ...scopeParams, termsJson) as typeof rows;
   }
 
-  const candidateBudgetReached = rows.length === MAX_LEXICAL_CANDIDATES_BUDGET;
+  const candidateBudgetReached = rows.length > MAX_LEXICAL_CANDIDATES_BUDGET;
+  const budgetedRows = candidateBudgetReached ? rows.slice(0, MAX_LEXICAL_CANDIDATES_BUDGET) : rows;
 
-  const memories: AdmittedMemory[] = rows.map((row) => ({
+  const memories: AdmittedMemory[] = budgetedRows.map((row) => ({
     id: row.id,
     title: row.title,
     content: row.content,
@@ -263,7 +272,9 @@ export function executeHybridSearch(
     semCandidatesMap.set(m.id, m);
   }
 
-  // Evaluate lexical candidates: each must have a valid current chunk with cosine >= 0.82
+  // Evaluate lexical candidates: each must have a valid canonical chunk; full literal coverage
+  // (coverage >= 1.0) bypasses the cosine floor, while partial OR matches (coverage < 1.0)
+  // require cosine >= 0.82 to filter noisy matches.
   const chunkCheckStmt = db.prepare(`
     SELECT
       c.id AS chunk_id,
@@ -327,7 +338,9 @@ export function executeHybridSearch(
       };
     }
 
-    if (bestSimilarity >= HYBRID_LEXICAL_COSINE_FLOOR) {
+    const isFullLexicalMatch = (lexMem.coverage ?? 0) >= 1;
+
+    if (isFullLexicalMatch || bestSimilarity >= HYBRID_LEXICAL_COSINE_FLOOR) {
       admittedLexical.push({
         ...lexMem,
         best_chunk: bestChunk,
@@ -374,13 +387,16 @@ export function executeHybridSearch(
     }
   });
 
-  // Final sorting: RRF score DESC, then memory ID ASC
+  // Final sorting: weighted RRF score DESC (mild 0.75x weight for session_summary so durable
+  // memories win ties in top-5 without hiding checkpoints), then memory ID ASC
   const fusedMemories = Array.from(rrfScores.values())
-    .sort((a, b) => b.rrf - a.rrf || a.memory.id - b.memory.id)
     .map((item) => ({
       ...item.memory,
-      score: item.rrf,
-    }));
+      score: item.memory.type === 'session_summary'
+        ? item.rrf * SESSION_SUMMARY_RRF_WEIGHT
+        : item.rrf,
+    }))
+    .sort((a, b) => b.score - a.score || a.id - b.id);
 
   return { memories: fusedMemories, candidateBudgetReached };
 }
