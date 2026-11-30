@@ -408,7 +408,15 @@ export async function registerApiTools(pi: any, options: RegisterApiToolsOptions
     await continuation.cleanup();
   });
 
-  pi.registerTool({
+  const apiNamespace = {
+    name: 'api-tools',
+    aliases: ['api', 'rest', 'graphql', 'swagger'] as const,
+    description: 'Project-local REST, Swagger/OpenAPI, GraphQL, and authentication API tools.',
+  };
+  const register = (tool: Record<string, unknown>) =>
+    pi.registerTool({ ...tool, exposure: 'deferred', namespace: apiNamespace });
+
+  register({
     name: 'api_status',
     label: 'API Status',
     description: 'Show safe project-local API tools configuration status without exposing secrets.',
@@ -421,7 +429,7 @@ export async function registerApiTools(pi: any, options: RegisterApiToolsOptions
     ...buildApiToolRenderers('api_status'),
   });
 
-  pi.registerTool({
+  register({
     name: 'api_auth_status',
     label: 'API Auth Status',
     description: 'Inspect local API auth metadata without contacting the backend.',
@@ -434,7 +442,7 @@ export async function registerApiTools(pi: any, options: RegisterApiToolsOptions
     ...buildApiToolRenderers('api_auth_status'),
   });
 
-  pi.registerTool({
+  register({
     name: 'api_login',
     label: 'API Login',
     description: 'Login with configured project credentials and persist access_token into .pi/api.json.',
@@ -447,7 +455,7 @@ export async function registerApiTools(pi: any, options: RegisterApiToolsOptions
     ...buildApiToolRenderers('api_login'),
   });
 
-  pi.registerTool({
+  register({
     name: 'api_rest_request',
     label: 'API REST Request',
     description: 'Execute a REST request against the configured project API with safe bounded outputs.',
@@ -468,7 +476,7 @@ export async function registerApiTools(pi: any, options: RegisterApiToolsOptions
   });
 
   if (config.swagger.enabled && config.swagger.valid) {
-    pi.registerTool({
+    register({
       name: 'api_swagger',
       label: 'API Swagger',
       description: 'Inspect Swagger/OpenAPI contracts with discover, detail, schema, request, and same-tool cursor continuation.',
@@ -491,7 +499,7 @@ export async function registerApiTools(pi: any, options: RegisterApiToolsOptions
   }
 
   if (config.graphql.enabled && config.graphql.valid) {
-    pi.registerTool({
+    register({
       name: 'api_graphql',
       label: 'API GraphQL',
       description: 'Inspect GraphQL contracts with discover, detail, schema, execute, and same-tool cursor continuation.',

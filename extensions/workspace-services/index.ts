@@ -8,6 +8,9 @@ export { WORKSPACE_SERVICE_TOOL_NAMES, registerWorkspaceServicesTools, type Regi
 export type { WorkspaceServiceOutcome, WorkspaceServicesConfig, RuntimeStateV1, ManagedProcessIdentityV1 } from './src/types.js';
 
 export function isExtensionEnabled(name: string, cwd = process.cwd()): boolean {
+  const sessionMode = process.env.PI_TOOLS_MANAGER_SESSION_MODE;
+  if (sessionMode === 'full') return true;
+  if (sessionMode === 'minimal') return false;
   try {
     const configPath = join(cwd, '.pi', 'extensions.json');
     if (!existsSync(configPath)) return false;

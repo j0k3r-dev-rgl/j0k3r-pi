@@ -1,6 +1,6 @@
 # Workflow tools
 
-Global Pi extension providing structured calls for every operation of the Planned Workflow checker. Run `/reload` after installation or editing; `index.ts` is auto-discovered. No settings, credentials, network, timers, child processes, or extra runtime dependencies are needed.
+Global Pi extension providing structured calls for every operation of the Planned Workflow checker. Enable per project in `<project-cwd>/.pi/extensions.json` (`"workflow-check": true`, managed via `/extension` / `tools-manager`) or ephemerally with `PI_TOOLS_MANAGER_SESSION_MODE=full` (`minimal` disables it). Both tools register with `exposure: "deferred"` under the `workflow` namespace (0 upfront tokens in main; discoverable via `tool_search`, callable via `codemode`, and auto-activated for allowlisted workflow workers). Run `/reload` after editing; no credentials, network, timers, child processes, or extra runtime dependencies are needed.
 
 ## Tools and ownership
 

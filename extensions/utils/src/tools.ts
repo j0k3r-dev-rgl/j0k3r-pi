@@ -76,8 +76,17 @@ const screenshotParameters = Type.Object({
   maxInlineBytes: Type.Optional(Type.Number({ minimum: 1024, maximum: 50 * 1024 * 1024, description: 'Maximum PNG size to attach inline for immediate visual inspection. Defaults to 5 MiB. Ignored for action=list-windows.' })),
 });
 
+const UTILS_NAMESPACE = {
+  name: 'utils',
+  aliases: ['screenshot', 'audio', 'tts'] as const,
+  description: 'Local Linux desktop/window screenshot capture and Markdown-to-audio (TTS) conversion.',
+};
+
 export function registerUtilsTools(pi: any): void {
-  pi.registerTool({
+  const register = (tool: Record<string, unknown>) =>
+    pi.registerTool({ ...tool, exposure: 'deferred', namespace: UTILS_NAMESPACE });
+
+  register({
     name: 'screenshot',
     label: 'Screenshot',
     description: 'Capture a Linux desktop screenshot or list/capture Hyprland windows. Saves PNG captures and attaches the image inline when possible. Requires an active graphical session and supported local utilities; targeted window capture is Hyprland-only via hyprctl plus grim -T.',
@@ -130,7 +139,7 @@ export function registerUtilsTools(pi: any): void {
     },
   });
 
-  pi.registerTool({
+  register({
     name: 'markdown_to_audio',
     label: 'Markdown to Audio',
     description: 'Convert a local Markdown file to an audio file using local TTS engines. Prefers Piper and falls back to espeak-ng; supports WAV and MP3 output.',

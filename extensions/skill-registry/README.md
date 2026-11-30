@@ -24,11 +24,16 @@ Agent-dir development version of a future Pi skill registry extension. It genera
 - Adds generated registry files to an existing `.gitignore` when missing; it does not create `.gitignore` if none exists.
 - Exposes two LLM-callable tools (`skill_registry_generate`, `skill_registry_resolve`) and the `/skill-registry` slash command.
 
-#### Enable gate
+#### Enable gate & exposure
 
-The extension searches upward from `process.cwd()` through ancestor directories for `.pi/skill-registry.config.json` and only registers when that file exists with `{"enabled": true}`. Missing or invalid config defaults to disabled.
+Enablement is checked in order:
+1. Ephemeral session override via `PI_TOOLS_MANAGER_SESSION_MODE` (`"full"` enables, `"minimal"` disables).
+2. `<project-cwd>/.pi/extensions.json` (`"skill-registry": true | false`, managed via `/extension` / `tools-manager`).
+3. Legacy fallback: searches upward from `process.cwd()` for `.pi/skill-registry.config.json` with `{"enabled": true}`. Missing or invalid config defaults to disabled.
 
-Example config:
+Both tools register with `exposure: "deferred"` under the `skill-registry` namespace (0 upfront tokens in the main session; discoverable via `tool_search`, callable from `codemode`, and auto-activated for allowlisted subagents).
+
+Legacy fallback example:
 
 ```json
 {
@@ -239,11 +244,16 @@ Versión de desarrollo en agent-dir de una futura extensión de skill registry p
 - Agrega archivos de registry generados a un `.gitignore` existente cuando faltan; no crea `.gitignore` si no existe.
 - Expone dos tools invocables por LLM (`skill_registry_generate`, `skill_registry_resolve`) y el comando slash `/skill-registry`.
 
-#### Gate de activación
+#### Gate de activación y exposición
 
-La extensión busca en forma ascendente desde `process.cwd()` por directorios ancestros hasta encontrar `.pi/skill-registry.config.json` y solo se registra cuando existe con `{"enabled": true}`. Config faltante o inválida queda deshabilitada por defecto.
+La activación se evalúa en este orden:
+1. Modo efímero de sesión mediante `PI_TOOLS_MANAGER_SESSION_MODE` (`"full"` habilita, `"minimal"` deshabilita).
+2. `<project-cwd>/.pi/extensions.json` (`"skill-registry": true | false`, administrado desde `/extension` / `tools-manager`).
+3. Fallback legacy: busca en forma ascendente desde `process.cwd()` el archivo `.pi/skill-registry.config.json` con `{"enabled": true}`. Config faltante o inválida queda deshabilitada por defecto.
 
-Ejemplo de config:
+Ambas tools se registran con `exposure: "deferred"` bajo el namespace `skill-registry` (0 tokens iniciales en la sesión principal; descubribles vía `tool_search`, invocables desde `codemode` y activadas automáticamente en subagentes con allowlist).
+
+Ejemplo de config legacy:
 
 ```json
 {

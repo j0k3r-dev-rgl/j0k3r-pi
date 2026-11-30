@@ -218,8 +218,18 @@ function formatLifecycleText(toolName: string, outcome: WorkspaceServiceOutcome)
   return lines.join('\n');
 }
 
+const WORKSPACE_SERVICES_DEFERRED = {
+  exposure: 'deferred' as const,
+  namespace: {
+    name: 'workspace-services',
+    aliases: ['services', 'compose'] as const,
+    description: 'Manage declared local workspace services and Docker Compose stacks (list, start, stop, restart, status, logs).',
+  },
+};
+
 export function registerWorkspaceServicesTools(pi: ExtensionAPI, options: RegisterWorkspaceServicesToolsOptions = {}): void {
   pi.registerTool({
+    ...WORKSPACE_SERVICES_DEFERRED,
     name: 'workspace_services_list',
     label: 'Workspace Services List',
     description: 'List declared workspace services from .pi/workspace-services.json and detected/configured Docker Compose services. type is a declared configuration/routing label (node, spring, or compose), not runtime technology detection. Does not read .env contents.',
@@ -242,6 +252,7 @@ export function registerWorkspaceServicesTools(pi: ExtensionAPI, options: Regist
   });
 
   pi.registerTool({
+    ...WORKSPACE_SERVICES_DEFERRED,
     name: 'workspace_service_start',
     label: 'Workspace Service Start',
     description: 'Start one declared workspace service or a Compose target ("all" / "compose"). Runs only the declared service command or Compose service; redacts known env_file=true values (target service only, or configured env_file=true union for stack targets) from failure diagnostics.',
@@ -263,6 +274,7 @@ export function registerWorkspaceServicesTools(pi: ExtensionAPI, options: Regist
   });
 
   pi.registerTool({
+    ...WORKSPACE_SERVICES_DEFERRED,
     name: 'workspace_service_stop',
     label: 'Workspace Service Stop',
     description: 'Stop one workspace service previously started by workspace_service_start, or stop a Compose service / stack ("all" / "compose"). Redacts known env_file=true values (target service only, or configured env_file=true union for stack targets) from failure diagnostics.',
@@ -281,6 +293,7 @@ export function registerWorkspaceServicesTools(pi: ExtensionAPI, options: Regist
   });
 
   pi.registerTool({
+    ...WORKSPACE_SERVICES_DEFERRED,
     name: 'workspace_service_logs',
     label: 'Workspace Service Logs',
     description: 'Read bounded logs (default 100 lines / 51200 bytes; max 2000 lines / 204800 bytes). Host services support older windows with offset/until; Compose services support only a bounded recent window (offset and until are unsupported and rejected). Known env_file=true secrets are redacted; unknown free-text secrets in Compose logs/stderr are not guaranteed redacted.',
@@ -307,6 +320,7 @@ export function registerWorkspaceServicesTools(pi: ExtensionAPI, options: Regist
   });
 
   pi.registerTool({
+    ...WORKSPACE_SERVICES_DEFERRED,
     name: 'workspace_services_status',
     label: 'Workspace Services Status',
     description: 'Show observed status for declared local and Docker Compose services. Operation status=partial when Compose discovery or ps fails while preserving confirmed local states.',
@@ -326,6 +340,7 @@ export function registerWorkspaceServicesTools(pi: ExtensionAPI, options: Regist
   });
 
   pi.registerTool({
+    ...WORKSPACE_SERVICES_DEFERRED,
     name: 'workspace_service_restart',
     label: 'Workspace Service Restart',
     description: 'Restart one configured workspace service (preparing runtime directories and truncating its managed log) or a Compose target ("all" / "compose"). Redacts known env_file=true values (target service only, or configured env_file=true union for stack targets) from failure diagnostics.',

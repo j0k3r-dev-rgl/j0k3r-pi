@@ -2,17 +2,22 @@
 
 ## Overview
 
-`tools-manager` is a global interactive Pi extension providing a centered TUI modal (`/extension`, `/tools-manager`, or `Alt+E`) to manage project-local opt-in extensions stored in `<project-cwd>/.pi/extensions.json`. It requires interactive TUI mode (`ctx.mode === "tui"`); in non-TUI modes it warns and exits without opening the modal.
+`tools-manager` is a global interactive Pi extension providing:
+- A **Session Launcher** modal shown on TUI `startup` and manual `/new` (also accessible via `/launcher`) with 4 actions: `Open Pi` (persisted `.pi/extensions.json`), `Open minimal` (ephemeral session mode: core + memory/subagents + `websearch`), `Open full` (ephemeral session mode: all 11 opt-in extensions enabled in `deferred` exposure), and `Edit extensions`.
+- A centered TUI opt-in modal (`/extension`, `/tools-manager`, or `Alt+E`) to manage project-local opt-in extensions stored in `<project-cwd>/.pi/extensions.json`.
+
+It requires interactive TUI mode (`ctx.mode === "tui"`); in non-TUI modes it skips the launcher and warns on manual invocation without opening the modal.
 
 ## Controls & Commands
 
-- **Commands:** `/extension`, `/tools-manager`, and internal reload bridge `/tools-manager-reload` (invoked automatically after saving when opened via `Alt+E`).
-- **Shortcut:** `Alt+E`
-- **Modal controls:** `↑`/`↓` or `j`/`k` (navigate), `Space`/`Enter` (toggle), `s`/`S` (save), `q`/`Esc` (cancel/close), `Tab`/`Shift+Tab` (cycle), left-click (select/toggle/actions), with ANSI-aware wrapping on narrow viewports.
+- **Commands:** `/launcher`, `/extension`, `/tools-manager`, and internal reload bridge `/tools-manager-reload`.
+- **Shortcut:** `Alt+E` (opens the extensions editor modal)
+- **Launcher controls:** `1`–`4` shortcuts, `↑`/`↓` or `j`/`k` (navigate), `Enter`/`Space` (confirm), `Esc`/`q` (default to `Open Pi`), left-click. Automatically skipped on `/reload`, `/resume`, `/fork`, non-TUI/subagent sessions, `PI_TOOLS_MANAGER_SKIP_LAUNCHER=1`, and automatic `orchestrator-supervisor` handovers.
+- **Extensions modal controls:** `↑`/`↓` or `j`/`k` (navigate), `Space`/`Enter` (toggle), `s`/`S` (save), `q`/`Esc` (cancel/close), `Tab`/`Shift+Tab` (cycle), left-click (select/toggle/actions), with ANSI-aware wrapping on narrow viewports.
 
 ## Supported Opt-In Extensions
 
-The manager supports toggling 9 workspace extensions:
+The manager supports toggling 11 workspace extensions (all specialized tool sets use `exposure: "deferred"` with namespaces so enabled tools stay at 0 upfront tokens in the main session until loaded via `tool_search`, invoked via `codemode`, or allowlisted by a subagent):
 1. `browser-screenshot`: Browser CDP, tabs & screenshots
 2. `youtube-research`: YouTube search & transcripts
 3. `api-tools`: REST, GraphQL & Swagger tools
@@ -22,10 +27,13 @@ The manager supports toggling 9 workspace extensions:
 7. `websearch`: Web search tools
 8. `pdf-review`: PDF inspection & text review
 9. `codegraph`: CodeGraph semantic exploration & index management
+10. `skill-registry`: Skill routing & registry generator
+11. `workflow-check`: Planned Workflow gates, snapshots & archive
 
-## Persistence & Foreign Key Preservation
+## Ephemeral Session Modes vs. Persistence
 
-Configuration is loaded from and persisted to `<project-cwd>/.pi/extensions.json` as a JSON object (`Record<string, boolean>`). When saving changes, any unrelated or foreign keys already present in `.pi/extensions.json` are strictly preserved.
+- **`Open Pi`** and **`Edit extensions`** use and persist `<project-cwd>/.pi/extensions.json` as `Record<string, boolean>`, strictly preserving unrelated/foreign keys.
+- **`Open minimal`** and **`Open full`** set the in-process environment variable `PI_TOOLS_MANAGER_SESSION_MODE` (`"minimal"` or `"full"`) for the current session only, show a footer status badge (`mode: minimal (session)` / `mode: full (session)`), and trigger a safe reload **without modifying `.pi/extensions.json`**. Saving in `Edit extensions` or picking `Open Pi` clears the ephemeral mode.
 
 ## Safe Deferred Reload Guard
 

@@ -63,8 +63,17 @@ const screenshotParameters = Type.Object({
   maxInlineBytes: Type.Optional(Type.Number({ minimum: 1024, maximum: 50 * 1024 * 1024, description: 'Maximum PNG size to attach inline. Defaults to 5 MiB.' })),
 });
 
+const BROWSER_NAMESPACE = {
+  name: 'browser',
+  aliases: ['browser-screenshot', 'cdp'] as const,
+  description: 'Local Chrome DevTools Protocol status, tabs, navigation, and page screenshots.',
+};
+
 export function registerBrowserScreenshotTools(pi: any): void {
-  pi.registerTool({
+  const register = (tool: Record<string, unknown>) =>
+    pi.registerTool({ ...tool, exposure: 'deferred', namespace: BROWSER_NAMESPACE });
+
+  register({
     name: 'browser_cdp_status',
     label: 'Browser CDP Status',
     description: 'Check whether the local Chrome DevTools Protocol endpoint is reachable without exposing sensitive target websocket URLs.',
@@ -91,7 +100,7 @@ export function registerBrowserScreenshotTools(pi: any): void {
     },
   });
 
-  pi.registerTool({
+  register({
     name: 'browser_tabs_list',
     label: 'Browser Tabs List',
     description: 'List current Chrome page tabs from CDP with bounded text-friendly output and without exposing websocket debugger URLs.',
@@ -132,7 +141,7 @@ export function registerBrowserScreenshotTools(pi: any): void {
     },
   });
 
-  pi.registerTool({
+  register({
     name: 'go_to_page',
     label: 'Go To Page',
     description: 'Navigate one existing Chrome page target through CDP and wait for its document load event; use the returned target id with browser_page_screenshot.',
@@ -157,7 +166,7 @@ export function registerBrowserScreenshotTools(pi: any): void {
     },
   });
 
-  pi.registerTool({
+  register({
     name: 'browser_page_screenshot',
     label: 'Browser Page Screenshot',
     description: 'Capture the current content of an existing Chrome page tab through CDP without navigation, scrolling, focus changes, or other page mutation.',

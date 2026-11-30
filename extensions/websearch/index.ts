@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { registerWebsearchTools } from './src/tools.js';
 
 function isExtensionEnabled(name: string, cwd = process.cwd()): boolean {
+  const sessionMode = process.env.PI_TOOLS_MANAGER_SESSION_MODE;
+  if (sessionMode === 'full' || sessionMode === 'minimal') return true;
   try {
     const configPath = join(cwd, '.pi', 'extensions.json');
     if (!existsSync(configPath)) return false;

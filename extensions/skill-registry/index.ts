@@ -19,6 +19,9 @@ function readExtensionsJsonFlag(name: string, cwd: string): boolean | undefined 
 }
 
 export function isExtensionEnabled(cwd = process.cwd()): boolean {
+  const sessionMode = process.env.PI_TOOLS_MANAGER_SESSION_MODE;
+  if (sessionMode === 'full') return true;
+  if (sessionMode === 'minimal') return false;
   const managerFlag = readExtensionsJsonFlag('skill-registry', cwd);
   if (managerFlag !== undefined) return managerFlag;
   return readSkillRegistryConfig(cwd).enabled;

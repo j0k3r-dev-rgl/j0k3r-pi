@@ -29,7 +29,15 @@ export async function resolve(specifier, context, nextResolve) {
 register("data:text/javascript," + encodeURIComponent(loaderCode));
 
 const { SUPPORTED_EXTENSIONS, ToolsManagerModal } = await import("../src/modal.ts");
-const { shouldDeferReload, checkActiveSubagents } = await import("../index.ts");
+const { LAUNCHER_OPTIONS, SessionLauncherModal, readProjectEnabledExtensions } = await import("../src/launcher.ts");
+const {
+	default: toolsManagerExtension,
+	shouldDeferReload,
+	checkActiveSubagents,
+	getEphemeralSessionMode,
+	setEphemeralSessionMode,
+	isSupervisorHandoverSession,
+} = await import("../index.ts");
 
 const mockTheme = {
 	fg: (_color: string, text: string) => text,
@@ -228,4 +236,136 @@ test("MINI-001: shouldDeferReload returns defer false when no guard triggers and
 
 	const result = shouldDeferReload(mockPi, "/nonexistent/path/with/no/tasks");
 	assert.equal(result.defer, false);
+});
+
+test("LAUNCHER: exposes 4 ordered actions with keyboard shortcuts 1-4, Esc/q fallback, and mouse clicks", () => {
+	assert.deepEqual(LAUNCHER_OPTIONS.map((o) => o.action), ["open", "minimal", "full", "edit"]);
+
+	const tmp = mkdtempSync(join(tmpdir(), "tools-launcher-test-"));
+	try {
+		mkdirSync(join(tmp, ".pi"), { recursive: true });
+		writeFileSync(join(tmp, ".pi", "extensions.json"), JSON.stringify({ websearch: true, codegraph: true }), "utf8");
+		assert.deepEqual(readProjectEnabledExtensions(tmp), ["websearch", "codegraph"]);
+
+		let picked: string | undefined;
+		const modal = new SessionLauncherModal(tmp, mockTheme, (action) => { picked = action; });
+		const rendered = modal.render(66).map(plain).join("\n");
+		assert.match(rendered, /PI SESSION LAUNCHER/);
+		assert.match(rendered, /2\/11/);
+		assert.match(rendered, /websearch, codegraph/);
+
+		// Number shortcut 2 -> minimal
+		modal.handleInput("2");
+		assert.equal(picked, "minimal");
+
+		// Number shortcut 3 -> full
+		modal.handleInput("3");
+		assert.equal(picked, "full");
+
+		// Escape -> open (default)
+		modal.handleInput("escape");
+		assert.equal(picked, "open");
+
+		// Arrow navigation down + Enter -> minimal
+		picked = undefined;
+		modal.handleInput("down");
+		modal.handleInput("return");
+		assert.equal(picked, "minimal");
+
+		// Narrow width wrapping stays within bounds without ellipsis and mouse click still works
+		const narrowLines = modal.render(28).map(plain);
+		for (const line of narrowLines) {
+			assert.ok(line.length <= 28, `exceeds 28: ${JSON.stringify(line)}`);
+			assert.doesNotMatch(line, /…/);
+		}
+		const fullRow = narrowLines.findIndex((l) => l.includes("[3] Open full"));
+		assert.ok(fullRow >= 0);
+		picked = undefined;
+		modal.handleMouse({ button: "left", type: "click", x: 5, y: fullRow } as any);
+		assert.equal(picked, "full");
+	} finally {
+		rmSync(tmp, { recursive: true, force: true });
+	}
+});
+
+test("LAUNCHER: isSupervisorHandoverSession skips launcher on supervisor-checkpoint custom entry or reload guard", () => {
+	const mockPi = { events: { emit: () => {} } };
+	assert.equal(
+		isSupervisorHandoverSession(mockPi, {
+			cwd: "/nonexistent",
+			sessionManager: { getEntries: () => [{ type: "custom", customType: "supervisor-checkpoint" }] },
+		}),
+		true,
+	);
+	assert.equal(
+		isSupervisorHandoverSession(mockPi, {
+			cwd: "/nonexistent",
+			sessionManager: { getEntries: () => [] },
+		}),
+		false,
+	);
+});
+
+test("LAUNCHER: ephemeral minimal/full modes do not modify .pi/extensions.json and trigger reload cleanly", async () => {
+	const tmp = mkdtempSync(join(tmpdir(), "tools-launcher-session-"));
+	const prevMode = getEphemeralSessionMode();
+	const prevSkip = process.env.PI_TOOLS_MANAGER_SKIP_LAUNCHER;
+	try {
+		delete process.env.PI_TOOLS_MANAGER_SKIP_LAUNCHER;
+		setEphemeralSessionMode(undefined);
+		mkdirSync(join(tmp, ".pi"), { recursive: true });
+		const extPath = join(tmp, ".pi", "extensions.json");
+		const original = JSON.stringify({ codegraph: true }, null, 2) + "\n";
+		writeFileSync(extPath, original, "utf8");
+
+		const handlers = new Map<string, Function>();
+		const sentMessages: string[] = [];
+		const statuses: Array<string | undefined> = [];
+		const mockPi: any = {
+			events: { emit: () => {} },
+			on: (event: string, fn: Function) => handlers.set(event, fn),
+			registerCommand: () => {},
+			registerShortcut: () => {},
+			sendUserMessage: (msg: string) => sentMessages.push(msg),
+		};
+		toolsManagerExtension(mockPi);
+
+		const onSessionStart = handlers.get("session_start")!;
+		assert.ok(onSessionStart);
+
+		// On reload, launcher must NOT open
+		let customCalls = 0;
+		await onSessionStart(
+			{ reason: "reload" },
+			{ mode: "tui", cwd: tmp, ui: { custom: async () => { customCalls++; return "open"; }, setStatus: (_k: string, v: any) => statuses.push(v), notify: () => {} } },
+		);
+		assert.equal(customCalls, 0);
+
+		// On startup -> pick "minimal": sets env mode, does NOT write .pi/extensions.json, schedules reload
+		await onSessionStart(
+			{ reason: "startup" },
+			{ mode: "tui", cwd: tmp, ui: { custom: async () => { customCalls++; return "minimal"; }, setStatus: (_k: string, v: any) => statuses.push(v), notify: () => {} } },
+		);
+		assert.equal(customCalls, 1);
+		assert.equal(getEphemeralSessionMode(), "minimal");
+		assert.equal(readFileSync(extPath, "utf8"), original, ".pi/extensions.json must stay untouched in minimal mode");
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		assert.deepEqual(sentMessages, ["/tools-manager-reload"]);
+
+		// On /new -> pick "open": clears ephemeral mode and schedules reload back to persisted config
+		sentMessages.length = 0;
+		await onSessionStart(
+			{ reason: "new" },
+			{ mode: "tui", cwd: tmp, ui: { custom: async () => { customCalls++; return "open"; }, setStatus: (_k: string, v: any) => statuses.push(v), notify: () => {} } },
+		);
+		assert.equal(getEphemeralSessionMode(), undefined);
+		assert.equal(readFileSync(extPath, "utf8"), original);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		assert.deepEqual(sentMessages, ["/tools-manager-reload"]);
+	} finally {
+		setEphemeralSessionMode(prevMode);
+		if (prevSkip === undefined) delete process.env.PI_TOOLS_MANAGER_SKIP_LAUNCHER;
+		else process.env.PI_TOOLS_MANAGER_SKIP_LAUNCHER = prevSkip;
+		rmSync(tmp, { recursive: true, force: true });
+	}
 });
