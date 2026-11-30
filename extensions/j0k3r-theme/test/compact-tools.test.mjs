@@ -885,10 +885,10 @@ test("codemode renders header plus compact nested calls list live, completed, fa
 			.render(120),
 	);
 	assert.match(partialLines[0], /codemode ─ 2 calls ─ ● 1\/2 done · 1 running/);
-	assert.match(partialLines[1], /^ ↳ ✓ bash git status --short 14ms$/);
+	assert.match(partialLines[1], /^ ↳ ✓ \$ git status --short 14ms$/);
 	assert.match(partialLines[2], /^ ↳ ● read ~\/app\/index\.ts:1-20$/);
 
-	// 3. Completed collapsed result shows header + all nested calls with wall time and failed count
+	// 3. Completed collapsed result shows header + all nested calls with real tool colors, wall time, and failed count
 	const doneCalls = [
 		{ id: "c/1", name: "bash", args: JSON.stringify({ command: "git status --short" }), status: "ok", durationMs: 12 },
 		{ id: "c/2", name: "read", args: JSON.stringify({ path: `${home}/app/index.ts`, offset: 1, limit: 20 }), status: "ok", durationMs: 3 },
@@ -901,17 +901,62 @@ test("codemode renders header plus compact nested calls list live, completed, fa
 		],
 		details: { calls: doneCalls, fullOutputPath: "/tmp/pi-codemode-full.txt" },
 	};
-	const collapsedLines = strip(
-		codemodeRenderers
-			.renderResult(resultPayload, { expanded: false, isPartial: false }, customTheme, context({ args: { code: script } }))
-			.render(120),
-	);
+	const collapsedRaw = codemodeRenderers
+		.renderResult(resultPayload, { expanded: false, isPartial: false }, customTheme, context({ args: { code: script } }))
+		.render(120);
+	const collapsedLines = strip(collapsedRaw);
 	assert.equal(collapsedLines.length, 4);
 	assert.match(collapsedLines[0], /^ codemode ─ 3 calls \(1 failed\) ─ ✓ 0\.2s$/);
-	assert.match(collapsedLines[1], /^ ↳ ✓ bash git status --short 12ms$/);
+	assert.match(collapsedLines[1], /^ ↳ ✓ \$ git status --short 12ms$/);
+	assert.ok(collapsedRaw[1].includes("\x1b[1;38;2;255;140;0m"), "nested bash call uses ORANGE foreground");
 	assert.match(collapsedLines[2], /^ ↳ ✓ read ~\/app\/index\.ts:1-20 3ms$/);
+	assert.ok(collapsedRaw[2].includes("\x1b[1;38;2;0;229;255m"), "nested read call uses CYAN foreground");
 	assert.match(collapsedLines[3], /^ ↳ ✗ read ~\/app\/missing\.ts 2ms$/);
 	assert.ok(!collapsedLines.join("\n").includes("…"), "no ellipsis clipping");
+
+	// 3b. Real tool colors (edit=VIOLET, write/codegraph=PINK, bash=ORANGE) + >200-char bash recovery & multiline display
+	const longBashCmd =
+		`node -e 'const f=JSON.parse(require("fs").readFileSync("${home}/projects/sias/app/openspec/changes/titular-gender-cuil-completeness-gate/flow.json","utf8")); console.log(JSON.stringify(f.baselines.length));'\necho FULL_TAIL_MARKER`;
+	const fullScript = [
+		`await tools.bash({ command: ${JSON.stringify(longBashCmd)} });`,
+		`await tools.edit({ path: "${home}/app/a.ts", edits: [{ oldText: "${"a".repeat(250)}", newText: "b" }] });`,
+		`await tools.write({ path: "${home}/app/b.ts", content: "${"x".repeat(250)}" });`,
+		`await tools.codegraph_node({ name: "createShellRenderers" });`,
+	].join("\n");
+	const trunc200 = (obj) => {
+		const json = JSON.stringify(obj);
+		return json.length > 200 ? `${json.slice(0, 197)}...` : json;
+	};
+	const multiColorRaw = codemodeRenderers
+		.renderResult(
+			{
+				content: [{ type: "text", text: "Script completed\nWall time 0.4 seconds\nOutput:\nok" }],
+				details: {
+					calls: [
+						{ id: "m/1", name: "bash", args: trunc200({ command: longBashCmd }), status: "ok", durationMs: 97 },
+						{ id: "m/2", name: "edit", args: trunc200({ path: `${home}/app/a.ts`, edits: [{ oldText: "a".repeat(250), newText: "b" }] }), status: "ok", durationMs: 6 },
+						{ id: "m/3", name: "write", args: trunc200({ path: `${home}/app/b.ts`, content: "x".repeat(250) }), status: "ok", durationMs: 5 },
+						{ id: "m/4", name: "codegraph_node", args: JSON.stringify({ name: "createShellRenderers" }), status: "ok", durationMs: 8 },
+					],
+				},
+			},
+			{ expanded: false, isPartial: false },
+			customTheme,
+			context({ args: { code: fullScript } }),
+		)
+		.render(220);
+	const multiColorPlain = strip(multiColorRaw);
+	assert.ok(multiColorPlain.some((l) => l.includes("JSON.stringify(f.baselines.length)")), "recovers full >200-char bash command from script literal");
+	assert.ok(multiColorPlain.some((l) => l.includes("FULL_TAIL_MARKER") && l.includes("97ms")), "preserves multiline bash command tail and duration");
+	assert.ok(!multiColorPlain.join("\n").includes('{"command":'), "never dumps raw JSON for truncated bash args");
+	const bashLine = multiColorRaw.find((l) => strip([l])[0].includes("node -e"));
+	const editLine = multiColorRaw.find((l) => strip([l])[0].includes("edit ~/app/a.ts"));
+	const writeLine = multiColorRaw.find((l) => strip([l])[0].includes("write ~/app/b.ts"));
+	const cgLine = multiColorRaw.find((l) => strip([l])[0].includes("codegraph_node"));
+	assert.ok(bashLine?.includes("\x1b[1;38;2;255;140;0m"), "bash nested call is ORANGE");
+	assert.ok(editLine?.includes("\x1b[1;38;2;153;92;255m"), "edit nested call is VIOLET even when edits JSON exceeded 200 chars");
+	assert.ok(writeLine?.includes("\x1b[1;38;2;255;45;247m"), "write nested call is PINK even when content JSON exceeded 200 chars");
+	assert.ok(cgLine?.includes("\x1b[1;38;2;255;45;247m"), "codegraph nested call is PINK");
 
 	// 4. Expanded result reveals per-call errors, script, stripped output (muted), and full output path
 	const expandedRaw = codemodeRenderers

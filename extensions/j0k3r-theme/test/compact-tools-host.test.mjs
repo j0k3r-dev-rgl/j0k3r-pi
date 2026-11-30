@@ -1723,9 +1723,11 @@ test("REAL codemode renders compact header plus live/completed nested calls list
 		}
 		if (width >= 2) assert.ok(!stripAnsi(lines.join("\n")).includes("…"), `codemode@${width}: no ellipsis`);
 	}
-	const collapsedPlain = comp.render(100).map(stripAnsi).join("\n");
+	const collapsedRaw = comp.render(100);
+	const collapsedPlain = collapsedRaw.map(stripAnsi).join("\n");
 	assert.match(collapsedPlain, /codemode ─ 2 calls \(1 failed\) ─ ✓ 0\.3s/);
-	assert.match(collapsedPlain, /↳ ✓ bash git status --short 11ms/);
+	assert.match(collapsedPlain, /↳ ✓ \$ git status --short 11ms/);
+	assert.ok(collapsedRaw.some((l) => stripAnsi(l).includes("git status --short") && l.includes("\x1b[1;38;2;255;140;0m")), "codemode nested bash renders in ORANGE");
 	assert.match(collapsedPlain, /↳ ✗ read ~\/src\/app\.ts 4ms/);
 	assert.doesNotMatch(collapsedPlain, /final output marker/, "output stays collapsed until expanded");
 
