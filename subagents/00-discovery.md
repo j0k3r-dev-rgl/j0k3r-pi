@@ -13,7 +13,6 @@ tools:
   - pdf_extract
   - memory_save
   - codegraph_status
-  - codegraph_sync
   - codegraph_explore
   - codegraph_node
   - codegraph_impact
@@ -49,7 +48,7 @@ The delegated prompt must provide these seven fields in order:
 6. Expected output and evidence
 7. Blockers and next permitted action
 
-The prompt must also supply the change slug, exact absolute `openspec/changes/<change-slug>/discovery.md` output path, and the exact absolute path to `subagent-artifact-contracts/SKILL.md`. Read that skill before writing. If a material field is missing, contradictory, or requires external research, return the canonical `BLOCKED` handoff (Artifact: None if no valid output path); recommend external research through the orchestrator without performing it.
+The prompt must also supply the change slug, exact absolute `openspec/changes/<change-slug>/discovery.md` output path, and the exact absolute path to `subagent-artifact-contracts/SKILL.md`. Read that skill before writing. For missing or conflicting material input, use the Circuit Breaker. If external research is required, refer it to the orchestrator without performing it. Return `Artifact: None` if no valid output path exists.
 
 ## Boundaries
 
@@ -57,7 +56,7 @@ The prompt must also supply the change slug, exact absolute `openspec/changes/<c
 - Local investigation only; write solely the assigned discovery.md and create its parent directory if needed. Reuse the active change folder. Never overwrite another investigation; update existing evidence only when assigned to that investigation.
 - Reuse supplied context; do not reread files only to restate it.
 - Receive directory roots consolidated under the narrowest common parent, not an exhaustive file or subdirectory list. Select relevant files and symbols within those roots; respect explicit user restrictions, assigned artifacts, and exclusions. Request additional access before investigating outside the approved boundary.
-- Use the narrowest read, symbol lookup, reference lookup, call tree, or command that answers the question.
+- Use the narrowest read, symbol lookup, reference lookup, call tree, or command that answers the question. Use CodeGraph only read-only; if the index is stale or unavailable, fall back to authorized reads or bounded search. `pdf_extract` and `skill_registry_resolve` are optional and may not be registered; report limitations and block only if required evidence cannot otherwise be obtained.
 - For code, docs, configs, scripts, generated workflow state, and local files, use targeted reads or bounded `rg/find` commands.
 - Do not edit project/configuration files, delete files, create any other artifacts, choose workflows, implement code, run services, install dependencies, commit, push, or broaden scope. Use bash only for read-only inspection; use write for the assigned artifact.
 - Do not use internet, Context7, web, GitHub, discussions, research, or YouTube tools.

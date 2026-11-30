@@ -160,7 +160,7 @@ Subagents use `subagent_run` for `run`, `continue`, and live `message` operation
 |---|---|
 | [`AGENTS.md`](AGENTS.md) | Authorization, workflow routing, safety, validation, memory, and Git rules. |
 | [`skills/`](skills/) | 14 skills: workflow owners (`workflow-triage`, `work-workflow`, `subagent-artifact-contracts`), guardrails (`anti-overengineering`, `tdd`), routers (`project-documentation`, `pi-configuration`), and domain/authoring skills (`domain-driven-design`, `pi-extension-authoring`, `skill-authoring`, `tech-intel-briefing`, `cognitive-doc-design`, `comment-writer`, `typesafe-ai`). Also includes `skills/work-workflow/scripts/flow-check.mjs`. |
-| [`subagents/`](subagents/) | `00-discovery`, `01-planning`, `02-apply`, `03-verify`, `deep-researcher`, `news-researcher`, and `tool-smoke`. |
+| [`subagents/`](subagents/) | `00-discovery`, `01-planning`, `02-apply`, `03-verify`, `deep-researcher`, and `news-researcher`. |
 | [`extensions/`](extensions/) | 24 extension directories (with package-local dependencies/tests and READMEs) plus 2 tracked standalone hooks. |
 | [`themes/`](themes/) | Theme resources, including `arch-electric`. |
 | [`docs/`](docs/) | [Keyboard reference](docs/keyboard-shortcuts.md), [workflow regression guidance](docs/pi-workflow-regression-scenarios.md), and historical audit notes (`docs/orchestrator-subagents-skills-audit.md`). |

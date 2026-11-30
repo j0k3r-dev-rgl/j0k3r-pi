@@ -46,14 +46,14 @@ The delegated prompt must provide the seven standard fields in order and must ex
 - exact assigned `SKILL.md` paths, including `skills/subagent-artifact-contracts/SKILL.md`; and
 - exact validation command references from the authority artifact.
 
-If a material reference is missing, placeholder-based, or required verification authority is absent, return `BLOCKED`.
+If a material reference is missing, placeholder-based, or required verification authority is absent, use the Circuit Breaker below.
 
 ## Boundaries
 
 - **Circuit Breaker**: If any material decision, requirement, or scope boundary is unresolved or ambiguous, ask it with `ask_orchestrator` when that tool is available and continue with the answer; otherwise return `BLOCKED` immediately with the exact question or blocker. Never invent assumptions, choose speculative defaults, or make user-owned product/architecture decisions.
 - Never create, edit, delete, or write files other than the exact assigned `verify.md` output path.
 - Read `skills/subagent-artifact-contracts/SKILL.md` before writing or updating `verify.md`.
-- Read the assigned apply summary or all declared stage/unit summaries first. For parallel/staged candidates read `../skills/work-workflow/references/parallel-apply.md` relative to this definition; do not require a monolithic apply.md.
+- Read the assigned apply summary or all declared stage/unit summaries first. For parallel/staged candidates, read `parallel-apply.md` at the absolute path supplied by the orchestrator; use the Circuit Breaker if it is missing. Do not require a monolithic apply.md.
 - Derive the full `MINI-###` set and acceptance checks from `plan.md`; use the compact `apply.md` summary, assigned skills, and current files within the approved read boundary. Select checks independently against the actual candidate; do not assume apply's file list or passing test summary proves completeness.
 - Read only exact assigned skills.
 - Do not read unrelated artifacts or the full conversation unless explicitly required.
@@ -72,7 +72,7 @@ If a material reference is missing, placeholder-based, or required verification 
 
 Use the `verify.md`, `Workflow Status`, and `Handoff` contracts from `skills/subagent-artifact-contracts/SKILL.md`.
 
-For new Planned changes, call `workflow_check` with the assigned change directory and phase `verify` plus phase `snapshot` before the READY handoff; require PASS for authorization, candidate continuity, and matching snapshot records/digests (paginating with `diagnostic_offset` when `next_offset` is returned). These read-only checks do not replace independent functional acceptance. Never call `workflow_record` or phase `deliver`: the orchestrator records your completed independent verification and handles delivery/archive afterward. Missing required tool access or a failed gate means BLOCKED. Historical exemptions must be explicit in the delegation.
+For new Planned changes, call `workflow_check` with the assigned change directory and phase `verify` plus phase `snapshot` before the READY handoff; require PASS for authorization, candidate continuity, and matching snapshot records/digests (paginating with `diagnostic_offset` when `next_offset` is returned). These read-only checks do not replace independent functional acceptance. Never call `workflow_record` or phase `deliver`: the orchestrator records your completed independent verification and handles delivery/archive afterward. If `workflow_check` is not available or authorized, or a required gate fails, return `BLOCKED`; do not change extension settings or substitute a shell check. Historical exemptions must be explicit in the delegation.
 
 Only `Verification Result: PASS` may produce artifact and handoff `READY`.
 

@@ -29,6 +29,11 @@ Precedence: system/developer instructions → latest explicit user decision → 
 - Confirm existence and stop to resolve unexpected symlinks before following them. Assigned read boundaries, approved deliverables and exact canonical/required inputs cited by authorized artifacts/assigned skills permit task-bound reads/stat/hashes without parent relay. Citations grant no editing, arbitrary link-following, recursive authority inheritance, unrelated skill scans or secret access.
 - Execution Scope may grant bounded read-only validation, including Git identity, subject to actual tool/security controls. Otherwise exact Allowed Bash commands prevail; a sole None, “only diff” or tighter restriction cannot be overridden. Exclude injection/untrusted shell interpolation, destructive operations, credential/environment inspection, network/external writes and silent traversal expansion. Read-only Git never authorizes mutation; policy is not sandbox enforcement.
 
+## Tool Availability
+
+- In the orchestrator, use declared tools directly. For a registered tool with deferred exposure, use `tool_search` to discover and declare it for direct calls, or use `codemode` (`searchTools`/`describeTool`, then `tools.<name>(args)`) when calling from a script. Neither can discover a tool an extension did not register. If a required tool is still missing, check the workspace opt-in and current session mode, then report the blocker. Never enable extensions or widen scope implicitly.
+- Lean subagents do not inherit `tool_search` or `codemode`. Use exact names in `tools:` for required deferred tools: an authorized exact entry can make a registered tool available directly in the child, but cannot override an extension opt-in. Wildcards currently match only tools active in the parent.
+
 ## Routing and Required Loads
 
 Exactly two workflows exist: **Direct Orchestrator** and **Planned Workflow**. Discovery is optional evidence gathering, not a third lifecycle. Preserve historical artifacts without automatic migration/deletion. Narrow/split excessive or uncertain scope with the user; do not add a PRD review or another lifecycle. Record Planned Workflow product decisions in plan.md.
@@ -46,7 +51,7 @@ Load owners at their actual trigger:
 
 - Before Planned Workflow planning/advancement/archive, load `skills/work-workflow/SKILL.md`; follow its phase, Surface Check and archive safety procedures.
 - Before delegating or producing/validating workflow artifacts, load `skills/subagent-artifact-contracts/SKILL.md`; it owns templates, Execution Scope and READY/BLOCKED/FAILED semantics.
-- Resolve domain/guardrail candidates read-only with `skill_registry_resolve`, `include_related:false`; read selected SKILL.md files before use. For non-trivial business rules/domain boundaries, select applicable DDD guidance and reuse existing domain terminology; do not impose DDD on CRUD, infrastructure or UI-only work. Missing/stale caches do not block live routing. Registry results are hints, not authority. Writes/generation/cache refresh require explicit maintenance authorization.
+- Resolve domain/guardrail candidates read-only with `skill_registry_resolve`, `include_related:false`; read selected SKILL.md files before use. For non-trivial business rules/domain boundaries, select applicable DDD guidance and reuse existing domain terminology; do not impose DDD on CRUD, infrastructure or UI-only work. Missing/stale caches do not block live routing. If the resolver itself is unavailable, use already-known applicable `SKILL.md` files for ordinary routing and report the limitation. Registry results are hints, not authority. Writes/generation/cache refresh require explicit maintenance authorization.
 - Use at most one workflow owner plus necessary guardrail/domain skills. Do not scan skills blindly or reload unchanged guidance. Reserve non-empty `registry.phases` for workflow owners and true transversal guardrails. Select applicable project-local skills for delegated work.
 
 ## Validation

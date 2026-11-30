@@ -52,14 +52,13 @@ Prefer this skill over ad hoc web research when the user wants a repeatable dele
 - Do not ask for information the user already provided.
 - Once the brief is sufficient, the orchestrator owns path assignment and delegation.
 - Create or assign `/home/j0k3r/news/<topic-slug>-YYYY-MM-DD/`, adding a time or suffix only when the date directory collides.
-- Launch `news-researcher` with `mode: "task"` so the orchestrator receives the completed result and can continue the workflow in the same turn.
-- Do not use `background` mode for this workflow: automatic completion notification does not guarantee deterministic report validation and audio conversion.
+- Launch `news-researcher` without a `mode` override unless the user explicitly requests one. If it runs in background, respond and wait for its completion notification without polling.
 - Keep this skill lightweight: the subagent owns detailed research methodology, source-evaluation rules, `report.md`, and `sources.md` authoring.
 - Do not duplicate the subagent’s detailed editorial or source-handling rules here.
 - The delegated subagent must receive the seven labeled delegation fields in canonical order: Goal; Known context and missing facts; Scope, paths, and exclusions; Governing contracts and ready artifacts; Assigned skills; Expected output and evidence; Blockers and next permitted action. These fields must include the exact output directory, requested text/audio intent, bounded brief, explicit exclusions, and enough context to work without more user questioning.
 - The orchestrator must not ask the subagent to create audio.
-- After task-mode completion, verify that `report.md` and `sources.md` exist before continuing.
-- When audio was requested, convert the exact `report.md` to `report.mp3` in the same directory during the same orchestrator turn.
+- After completion, verify that `report.md` and `sources.md` exist before continuing.
+- When audio was requested, convert the exact verified `report.md` to `report.mp3` in the same directory.
 - Use these explicit `markdown_to_audio` settings unless the user requested overrides: `engine: "auto"`, `language: "es"`, `speed: 1`, `sentenceSilence: 0.3`, `noiseScale: 0.667`, `noiseW: 0.8`, `voiceQuality: "auto"`, and `mp3BitrateKbps: 64`.
 - Do not rewrite, summarize, or post-process the report during audio conversion.
 - After conversion, verify that `report.mp3` exists and report an explicit failure if synthesis did not complete; never announce an audio artifact that was not created.
@@ -72,7 +71,7 @@ Prefer this skill over ad hoc web research when the user wants a repeatable dele
 
 - If the request is too vague to research well, ask only the minimum clarifying questions needed to define scope, timeframe, audience, and output intent.
 - If the user asks for only text, stop after the delegated Markdown artifacts are ready.
-- If the user asks for audio, treat research, narration-ready Markdown, and audio conversion as one synchronous workflow with sequential steps.
+- If the user asks for audio, treat research, narration-ready Markdown, and audio conversion as sequential steps; convert audio only after the report is verified.
 - If the user wants both a readable report and audio, use the same narration-first `report.md` as the source of truth for conversion.
 - If `news-researcher` fails or either Markdown artifact is missing, stop before audio generation and report the missing artifact or subagent error.
 - If `markdown_to_audio` fails, preserve the Markdown artifacts and report the synthesis failure without claiming that `report.mp3` exists.
@@ -88,16 +87,16 @@ Prefer this skill over ad hoc web research when the user wants a repeatable dele
    - a report plus audio;
    - a recurring or themed briefing.
 4. When scope is sufficient, create or assign `/home/j0k3r/news/<topic-slug>-YYYY-MM-DD/`, adding a time or suffix only on collision.
-5. Launch `news-researcher` with `mode: "task"` and provide the seven labeled delegation fields in canonical order. Populate them with:
+5. Launch `news-researcher` and provide the seven labeled delegation fields in canonical order. Populate them with:
    - the exact output directory;
    - the Spanish-first brief and known context;
    - missing facts, or `None`;
    - whether the final deliverable includes audio;
-   - timeframe, audience, topic, source scope, paths, and explicit exclusions;
+   - timeframe and explicit reference date, audience, topic, source scope, paths, and explicit exclusions;
    - governing contracts and assigned skills, or `None` where applicable;
    - expected `report.md` and `sources.md` evidence and validation;
    - blockers and exactly one next permitted action.
-6. Wait synchronously for the task result; do not launch this workflow in background mode.
+6. Receive the task result or the automatic background completion notification before continuing.
 7. After completion, verify that `report.md` and `sources.md` exist in the assigned directory. Stop and report the failure if either is absent.
 8. If the user requested audio, call `markdown_to_audio` on that exact `report.md` with `outputPath` set to the same directory’s `report.mp3` and explicit defaults: `engine: "auto"`, `language: "es"`, `speed: 1`, `sentenceSilence: 0.3`, `noiseScale: 0.667`, `noiseW: 0.8`, `voiceQuality: "auto"`, and `mp3BitrateKbps: 64`.
 9. Wait for synthesis and MP3 conversion to finish, then verify that `report.mp3` exists. If generation fails, report the error and preserve the Markdown artifacts.
@@ -109,7 +108,6 @@ Return a Spanish-first orchestration result that includes:
 
 - the agreed topic or scope;
 - the assigned output directory;
-- that `news-researcher` ran synchronously in task mode;
 - the completed and verified artifacts:
   - `report.md`;
   - `sources.md`;

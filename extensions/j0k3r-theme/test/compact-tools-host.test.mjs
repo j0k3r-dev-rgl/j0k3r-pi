@@ -34,6 +34,65 @@ const { InteractiveMode, SettingsManager, SessionManager } = host ? await load("
 const { initTheme, setTheme, theme: activeHostTheme } = host ? await load("dist/modes/interactive/theme/theme.js") : {};
 const tui = host ? await load("node_modules/@earendil-works/pi-tui/dist/index.js") : {};
 if (host) initTheme("dark");
+test("theme persona preserves deferred tool guidance after tool_search in the same turn", { skip }, async () => {
+	const cwd = mkdtempSync(join(tmpdir(), "theme-prompt-host-"));
+	let session;
+	try {
+		const { createAgentSession, DefaultResourceLoader, ModelRuntime } = await load("dist/index.js");
+		const { createToolSearchExtension } = await load("dist/extensions/tool-search/index.js");
+		const { createAssistantMessageEventStream, getCurrentSystemPrompt, getCurrentTools } = await load("node_modules/@earendil-works/pi-ai/dist/index.js");
+		const model = {
+			id: "fixture", name: "Fixture", provider: "fixture", api: "openai-completions",
+			baseUrl: "http://127.0.0.1:1", reasoning: false, input: ["text"], contextWindow: 10000, maxTokens: 1024,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		};
+		const marker = "DEFERRED_TEST_GUIDELINE";
+		const settingsManager = SettingsManager.inMemory({ defaultTools: ["+tool_search"] });
+		const resourceLoader = new DefaultResourceLoader({
+			cwd, agentDir: cwd, settingsManager, noExtensions: true, noSkills: true,
+			noThemes: true, noContextFiles: true, noPromptTemplates: true,
+			additionalExtensionPaths: [new URL("../index.ts", import.meta.url).pathname],
+			extensionFactories: [createToolSearchExtension(), (pi) => pi.registerTool({
+				name: "test_deferred", label: "Deferred fixture", description: "Deferred fixture",
+				exposure: "deferred", promptGuidelines: [marker], parameters: { type: "object", properties: {} },
+				execute: async () => ({ content: [{ type: "text", text: "ok" }] }),
+			})],
+		});
+		const modelRuntime = await ModelRuntime.create({ authPath: join(cwd, "auth.json"), modelsPath: null, modelsStorePath: join(cwd, "models-store.json"), refreshOnCreate: false });
+		modelRuntime.registerProvider(model.provider, { baseUrl: model.baseUrl, api: model.api, apiKey: "synthetic-test-only", models: [model] });
+		await resourceLoader.reload();
+		assert.deepEqual(resourceLoader.getExtensions().errors, []);
+		({ session } = await createAgentSession({ cwd, agentDir: cwd, settingsManager, resourceLoader, modelRuntime, model, sessionManager: SessionManager.inMemory(cwd) }));
+		const errors = [];
+		await session.bindExtensions({ mode: "rpc", onError: (error) => errors.push(error) });
+		const requests = [];
+		session.agent.streamFunction = (activeModel, context) => {
+			requests.push({ prompt: getCurrentSystemPrompt(context.messages), tools: getCurrentTools(context.messages).map((tool) => tool.name) });
+			const first = requests.length === 1;
+			const message = {
+				role: "assistant", api: activeModel.api, provider: activeModel.provider, model: activeModel.id, timestamp: Date.now(),
+				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+				stopReason: first ? "toolUse" : "stop",
+				content: first ? [{ type: "toolCall", id: "find_tool", name: "tool_search", arguments: { query: "test_deferred", limit: 1 } }] : [{ type: "text", text: "done" }],
+			};
+			const stream = createAssistantMessageEventStream();
+			stream.push({ type: "done", reason: message.stopReason, message });
+			return stream;
+		};
+		await session.prompt("Find the deferred test tool");
+		assert.deepEqual(errors, []);
+		assert.equal(requests.length, 2);
+		assert.ok(!requests[0].tools.includes("test_deferred"));
+		assert.ok(requests[1].tools.includes("test_deferred"));
+		assert.ok(!requests[0].prompt.includes(marker));
+		for (const request of requests) assert.match(request.prompt, /You are j0k3r-pi\./);
+		assert.ok(requests[1].prompt.includes(marker), "the discovered tool's guideline reaches the next request");
+	} finally {
+		session?.dispose();
+		rmSync(cwd, { recursive: true, force: true });
+	}
+});
+
 const FALLBACK_MUTED_ANSI = "\x1b[38;2;122;167;184m";
 const getActiveMutedPrefix = () => {
 	const styled = activeHostTheme?.fg?.("muted", "M");

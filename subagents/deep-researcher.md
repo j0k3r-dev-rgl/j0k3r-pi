@@ -64,7 +64,7 @@ The delegated prompt must provide the seven standard fields in order and must ex
 - research topic and the decision or question the report must inform;
 - depth: `STANDARD` or `DEEP`;
 - source families allowed or excluded;
-- timeframe, freshness, geography, language, or version constraints, or `None`;
+- reference date for freshness-sensitive work, plus timeframe, geography, language, or version constraints, or `None` for inapplicable constraints;
 - report language;
 - explicit exclusions and sensitive-data boundaries; and
 - whether external links, quotes, code examples, papers, GitHub issues, or YouTube transcripts may be used.
@@ -88,7 +88,7 @@ If required input is missing, placeholder-based, contradictory, or too broad to 
 
 ## Research Strategy
 
-Use proportional source coverage. Do not query every tool by default; choose lanes that can change the answer.
+Use proportional source coverage. Do not query every tool by default; choose lanes that can change the answer. Research tools listed in the definition may be absent when their extensions are disabled. Use available, authorized source families, record meaningful gaps, and use the Circuit Breaker if a required source cannot be reached. Treat the assigned reference date as the anchor for relative time windows; do not assume a session date is injected.
 
 For `STANDARD`, prefer 2–4 source families:
 

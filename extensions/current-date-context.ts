@@ -14,7 +14,7 @@ export default function currentDateContext(pi: ExtensionAPI) {
 		currentDate = formatLocalDate(new Date());
 	});
 
-	pi.on("before_agent_start", (event) => ({
-		systemPrompt: `${event.systemPrompt}\n\nCurrent date: ${currentDate}.`,
-	}));
+	pi.on("before_agent_start", (event) => {
+		event.systemPromptOptions.sections.current_date = `Current date: ${currentDate}.`;
+	});
 }

@@ -27,8 +27,8 @@ Do not read this module for implementation work under `extensions/api-tools/**`,
 
 ## Hard Rules
 
-- The extension reads exactly `<ctx.cwd>/.pi/api.json`; do not tell users that global, parent-directory, or environment config files are used.
-- The extension is disabled unless `.pi/api.json` exists and contains JSON boolean `"enabled": true`.
+- API tools register only when both gates are met: `api-tools` is enabled in Tools Manager (`"api-tools": true` in `.pi/extensions.json` for `Open Pi`, enabled in `Open full`, disabled in `Open minimal`) and the workspace `.pi/api.json` contains JSON boolean `"enabled": true`. There is no global or parent lookup for `.pi/api.json`.
+- Registered API tools are deferred in the orchestrator. Follow the discovery procedure in `AGENTS.md`; if `api_status` is not registered, check both gates rather than assuming an auth problem.
 - `.pi/api.json` can contain credentials and must be ignored by Git. Recommend `.pi/api.json` in `.gitignore` and verify with `api_status` or `git check-ignore -v .pi/api.json` when needed.
 - Never print or store real passwords, tokens, or private credentials in chat, docs, memories, commits, or examples.
 - Use placeholders in examples. If inspecting a live config, report booleans such as `has_password` or token length/status, not raw values.
@@ -45,6 +45,10 @@ Recommended local development config:
   "url": "http://localhost",
   "port": 8080,
   "graphql_url": "http://localhost:8080/graphql",
+  "graphql": {
+    "enabled": true,
+    "framework": "node"
+  },
   "timeout_ms": 30000,
   "limits": {
     "max_response_bytes": 50000,
@@ -66,7 +70,7 @@ Recommended local development config:
 Configuration field notes:
 
 - `url`: REST base URL. `port`, when provided, is applied to REST requests.
-- `graphql_url`: full GraphQL endpoint URL.
+- `graphql_url`: full GraphQL endpoint URL. The URL alone does not enable GraphQL; set `graphql.enabled: true` and `graphql.framework` to `"node"` or `"spring"`, matching the backend.
 - `timeout_ms`: request timeout.
 - `limits.max_response_bytes` and `limits.max_response_lines`: response bounding.
 - `headers`: non-secret default request headers; secret-like headers are redacted in output.
@@ -84,13 +88,13 @@ Configuration field notes:
 
 1. Identify whether the task is configuration help, readiness troubleshooting, or a code-change request.
 2. If editing config, read existing `.pi/api.json` first and preserve unrelated fields.
-3. Ensure `enabled: true`, local `url`/`port`, `graphql_url`, safe `limits`, and appropriate `auth` shape.
+3. Check the Tools Manager gate and `.pi/api.json` settings: `enabled: true`, local `url`/`port`, safe `limits`, and appropriate `auth`. For GraphQL, also check the endpoint and the `graphql` block.
 4. Verify `.pi/api.json` is ignored before real credentials are stored.
 5. Tell the user to `/reload` after config or extension changes.
 6. Use `api_status` to confirm effective config without exposing secrets.
 7. Use `api_login` only when `auth.type: "login"` is configured and the user wants the token persisted.
 8. Use `api_auth_status` to inspect token validity/expiry when the token is JWT-like.
-9. For GraphQL discovery, use `api_graphql_schema_queries` to list methods, then `api_graphql_schema_query` for one method's schema.
+9. For GraphQL discovery, call `api_graphql` with `action: "discover"` to list root operations, then with `action: "detail"` and the returned `operation` (for example, `"Query.viewer"`) to inspect one contract. Use `action: "schema"` with `name` to inspect a named GraphQL type.
 
 ## Output Contract
 

@@ -32,7 +32,7 @@ Pi TUI theme extension providing custom interactive header, editor, and footer c
 - **Custom Editor, Markdown Transformer & Persona Hook**:
   - `J0k3rThemeEditor`: electric cyan borders, idle top-border badge `󰣇 j0k3r`, and animated 12-frame (`100 ms`) Arch Linux working indicator (`󰣇`) cycling cyberpunk colors during agent processing.
   - `pi.registerMarkdownTransformer`: prefixes `user` messages with ``**`󰣇 j0k3r >`** ``.
-  - `before_agent_start` hook: injects `j0k3r-pi` persona/tone guidelines into `event.systemPrompt`.
+  - `before_agent_start` hook: adds the `j0k3r-pi` persona/tone guidelines as a prompt section without replacing the host prompt.
 - **Theme `arch-electric` (`themes/arch-electric.json`)**:
   - Cyberpunk color palette inspired by Arch Linux: electric cyan (`#00e5ff`), Arch blue (`#1793d1`), cyberpunk violet (`#9b5cff`), neon pink (`#ff2df7`), lime green (`#66ff66`), and deep dark panel backgrounds (`#05080d`).
 - **Compact Unboxed Tool Rendering (`compactToolRenderingVersion: 1`, `compactLeftMargin: 1`, `renderShell: "self"`)**:
@@ -72,7 +72,7 @@ Extensión de tema e interfaz para Pi que provee componentes interactivos person
 - **Editor Personalizado, Transformador Markdown y Persona**:
   - `J0k3rThemeEditor`: bordes cian eléctrico, insignia `󰣇 j0k3r` en reposo e indicador animado de 12 frames (`100 ms`) con el logo de Arch Linux (`󰣇`) ciclando colores cyberpunk durante el procesamiento.
   - `pi.registerMarkdownTransformer`: antepone ``**`󰣇 j0k3r >`** `` a los mensajes de usuario.
-  - Hook `before_agent_start`: inyecta las pautas de identidad/tono `j0k3r-pi` en `event.systemPrompt`.
+  - Hook `before_agent_start`: añade las pautas de identidad/tono `j0k3r-pi` como una sección sin reemplazar el prompt de Pi.
 - **Tema `arch-electric` (`themes/arch-electric.json`)**:
   - Paleta cyberpunk con estética Arch Linux: cian eléctrico (`#00e5ff`), azul Arch (`#1793d1`), violeta cyberpunk (`#9b5cff`), rosa neón (`#ff2df7`), verde lima (`#66ff66`) y fondos oscuros profundos (`#05080d`).
 - **Renderizado Compacto sin Tarjetas (`compactToolRenderingVersion: 1`, `compactLeftMargin: 1`, `renderShell: "self"`)**:
