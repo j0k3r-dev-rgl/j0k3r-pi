@@ -14,7 +14,9 @@ import {
 	expandedLines,
 	failedStatus,
 	firstLine,
+	formatMarginedLine,
 	mutedExpandedLines,
+	needsWidth2MarginOmission,
 	resultText,
 	runningStatus,
 } from "./compact.js";
@@ -50,16 +52,16 @@ const GRAPHEME_SEGMENTER = new Intl.Segmenter("en", { granularity: "grapheme" })
  * zero trimming or synthetic continuation indentation. At total width 2, an intact 2-column
  * grapheme uses its own unmargined 2-column chunk rather than being deleted.
  */
-function wrapExactCommandLine(rawLine: string, width: number, totalWidth = width + 1): string[] {
+function wrapExactCommandLine(rawLine: string, width: number, totalWidth = width + 1, firstChunkWidth = width): string[] {
 	const visual = rawLine.includes("\t") ? rawLine.replace(/\t/g, "   ") : rawLine;
 	if (visual === "") return [""];
-	if (visibleWidth(visual) <= width) return [visual];
+	if (visibleWidth(visual) <= firstChunkWidth) return [visual];
 
 	const allowWidth2Wide = totalWidth === 2;
 	const out: string[] = [];
 	let current = "";
 	let currentWidth = 0;
-	let chunkLimit = width;
+	let chunkLimit = firstChunkWidth;
 	for (const { segment } of GRAPHEME_SEGMENTER.segment(visual)) {
 		const gw = visibleWidth(segment);
 		if (gw === 0) {
@@ -78,7 +80,7 @@ function wrapExactCommandLine(rawLine: string, width: number, totalWidth = width
 			currentWidth = gw;
 			continue;
 		}
-		if (currentWidth + gw > chunkLimit && currentWidth > 0) {
+		if (currentWidth + gw > chunkLimit) {
 			out.push(current);
 			current = segment;
 			currentWidth = gw;
@@ -93,21 +95,100 @@ function wrapExactCommandLine(rawLine: string, width: number, totalWidth = width
 }
 
 /**
- * Full command block for `bash` (`$`): renders the authored command verbatim — preserving exact
+ * Full command block for `bash` (`$`): renders `$ <command>` verbatim on top — preserving exact
  * leading/trailing spaces, tabs (visual display only), real newlines, standalone CR and CRLF
  * characters, consecutive blank lines, quotes, backslashes, and literal `\n` — in the existing
  * ORANGE foreground, soft-wrapping long lines ANSI-aware at `width` (or total width 2 for intact
  * wide graphemes) with no trimming, collapsing, or ellipsis.
  */
-function commandLines(command: string | undefined, width: number, totalWidth = width + 1): string[] {
+function prefixedCommandLines(prompt: string, command: string | undefined, width: number, totalWidth = width + 1): string[] {
 	if (width <= 0 || typeof command !== "string" || command.length === 0) return [];
+	const rawLines = command.split("\n");
 	const lines: string[] = [];
-	for (const rawLine of command.split("\n")) {
+	const prefix = `${prompt} `;
+	const prefixWidth = visibleWidth(prefix);
+
+	for (let i = 0; i < rawLines.length; i++) {
+		const rawLine = rawLines[i];
+		if (i === 0) {
+			if (rawLine === "") {
+				lines.push(electric(ORANGE, prompt));
+				continue;
+			}
+			if (width <= prefixWidth) {
+				lines.push(electric(ORANGE, prompt));
+				for (const chunk of wrapExactCommandLine(rawLine, width, totalWidth)) {
+					lines.push(chunk === "" ? "" : electric(ORANGE, chunk));
+				}
+				continue;
+			}
+			const chunks = wrapExactCommandLine(rawLine, width, totalWidth, width - prefixWidth);
+			for (let c = 0; c < chunks.length; c++) {
+				const chunk = chunks[c];
+				if (c === 0) {
+					lines.push(chunk === "" ? electric(ORANGE, prompt) : electric(ORANGE, `${prefix}${chunk}`));
+				} else {
+					lines.push(chunk === "" ? "" : electric(ORANGE, chunk));
+				}
+			}
+			continue;
+		}
 		for (const chunk of wrapExactCommandLine(rawLine, width, totalWidth)) {
 			lines.push(chunk === "" ? "" : electric(ORANGE, chunk));
 		}
 	}
 	return lines;
+}
+
+/**
+ * Multi-section compact row used by `bash` (`$`) when a command is present: renders `$ <command>`
+ * lines on top, `─ timeout ... ─ ✓/●/✗ ...` directly below, and optional expanded output below.
+ */
+class BashToolRow implements Component {
+	readonly [COMPACT_LEFT_MARGIN_KEY] = COMPACT_LEFT_MARGIN_VALUE;
+	private cachedKey?: string;
+	private cachedWidth?: number;
+	private cachedLines?: string[];
+
+	constructor(
+		private readonly sections: (innerWidth: number, totalWidth: number) => string[],
+		private readonly options: {
+			state?: CompactRowState;
+			isCallSlot?: boolean;
+		} = {},
+	) {}
+
+	render(width: number): string[] {
+		const safeWidth = Number.isFinite(width) ? Math.floor(width) : 0;
+		if (safeWidth <= 0) return [];
+		if (this.options.isCallSlot && this.options.state?.hasResult) return [];
+		if (safeWidth === 1) return [" "];
+
+		const innerWidth = safeWidth - 1;
+		const rawLines = this.sections(innerWidth, safeWidth);
+		const key = `${safeWidth}\u0000${rawLines.join("\u0001")}`;
+		if (this.cachedLines && this.cachedKey === key && this.cachedWidth === safeWidth) return this.cachedLines;
+
+		const wrapped: string[] = [];
+		for (const line of rawLines) {
+			if (visibleWidth(line) <= innerWidth || needsWidth2MarginOmission(line, safeWidth)) {
+				wrapped.push(line);
+			} else {
+				wrapped.push(...expandedLines(line, innerWidth, safeWidth));
+			}
+		}
+		const lines = wrapped.map((line) => formatMarginedLine(line, safeWidth));
+		this.cachedKey = key;
+		this.cachedWidth = safeWidth;
+		this.cachedLines = lines;
+		return lines;
+	}
+
+	invalidate(): void {
+		this.cachedKey = undefined;
+		this.cachedWidth = undefined;
+		this.cachedLines = undefined;
+	}
 }
 
 interface DisplayTimeout {
@@ -203,22 +284,30 @@ export function createShellRenderers(prompt: string) {
 			const state: ShellState = context.state ?? {};
 			maintainShellTimer(context, state, true);
 			const resolvedTimeout = resolveDisplayTimeout(args?.timeout, hasDefaultTimeout);
+			const hasCommand = typeof args?.command === "string" && args.command.length > 0;
+			if (multilineCommand && hasCommand) {
+				return new BashToolRow(
+					(width, totalWidth) => {
+						const cmd = prefixedCommandLines(prompt, args.command, width, totalWidth);
+						const statusLine = `${electric(DIM, "─")} ${compactHeader([
+							timeoutText(resolvedTimeout),
+							runningStatus(ORANGE, elapsedText(state, true, resolvedTimeout?.seconds)),
+						])}`;
+						return [...cmd, statusLine];
+					},
+					{ state, isCallSlot: true },
+				);
+			}
 			return new CompactToolRow(
 				() =>
 					compactHeader([
 						multilineCommand
-							? args?.command
-								? electric(ORANGE, prompt)
-								: `${electric(ORANGE, prompt)} ${electric(DIM, "...")}`
+							? `${electric(ORANGE, prompt)} ${electric(DIM, "...")}`
 							: commandText(args?.command, prompt),
 						timeoutText(resolvedTimeout),
 						runningStatus(ORANGE, elapsedText(state, true, resolvedTimeout?.seconds)),
 					]),
-				{
-					state,
-					isCallSlot: true,
-					body: multilineCommand ? (width, totalWidth) => commandLines(args?.command, width, totalWidth) : undefined,
-				},
+				{ state, isCallSlot: true },
 			);
 		},
 
@@ -237,39 +326,52 @@ export function createShellRenderers(prompt: string) {
 			maintainShellTimer(context, state, options.isPartial && !state.isError);
 			const isRunning = options.isPartial && !state.isError && state.endedAt === undefined;
 			const resolvedTimeout = resolveDisplayTimeout(context.args?.timeout, hasDefaultTimeout);
+			const statusSegment = () =>
+				state.isError
+					? failedStatus(firstLine(trimmed) || (isCancelled ? "cancelled" : "failed"))
+					: isRunning
+						? runningStatus(ORANGE, elapsedText(state, true, resolvedTimeout?.seconds))
+						: completedStatus(ORANGE, trimmed === "" ? `no output · ${elapsedText(state, false)}` : elapsedText(state, false));
+			const hasCommand = typeof context.args?.command === "string" && context.args.command.length > 0;
+
+			const expandedOutput = (width: number, totalWidth: number): string[] => {
+				if (!options.expanded) return [];
+				const lines =
+					trimmed === ""
+						? expandedLines("(no output)", width, totalWidth).map((line) => (line === "" ? "" : electric(DIM, line)))
+						: mutedExpandedLines(output, width, totalWidth, theme);
+				for (const warning of outputWarnings(result)) {
+					for (const line of expandedLines(`[${warning}]`, width, totalWidth)) {
+						lines.push(line === "" ? "" : electric(AMBER, line));
+					}
+				}
+				return lines;
+			};
+
+			if (multilineCommand && hasCommand) {
+				return new BashToolRow(
+					(width, totalWidth) => {
+						const cmd = prefixedCommandLines(prompt, context.args.command, width, totalWidth);
+						const statusLine = `${electric(DIM, "─")} ${compactHeader([timeoutText(resolvedTimeout), statusSegment()])}`;
+						return [...cmd, statusLine, ...expandedOutput(width, totalWidth)];
+					},
+					{ state, isCallSlot: false },
+				);
+			}
 
 			return new CompactToolRow(
 				() =>
 					compactHeader([
 						multilineCommand
-							? context.args?.command
-								? electric(ORANGE, prompt)
-								: `${electric(ORANGE, prompt)} ${electric(DIM, "...")}`
+							? `${electric(ORANGE, prompt)} ${electric(DIM, "...")}`
 							: commandText(context.args?.command, prompt),
 						timeoutText(resolvedTimeout),
-						state.isError
-							? failedStatus(firstLine(trimmed) || (isCancelled ? "cancelled" : "failed"))
-							: isRunning
-								? runningStatus(ORANGE, elapsedText(state, true, resolvedTimeout?.seconds))
-								: completedStatus(ORANGE, trimmed === "" ? `no output · ${elapsedText(state, false)}` : elapsedText(state, false)),
+						statusSegment(),
 					]),
 				{
 					state,
 					isCallSlot: false,
-					body: (width, totalWidth) => {
-						const cmd = multilineCommand ? commandLines(context.args?.command, width, totalWidth) : [];
-						if (!options.expanded) return cmd;
-						const lines =
-							trimmed === ""
-								? expandedLines("(no output)", width, totalWidth).map((line) => (line === "" ? "" : electric(DIM, line)))
-								: mutedExpandedLines(output, width, totalWidth, theme);
-						for (const warning of outputWarnings(result)) {
-							for (const line of expandedLines(`[${warning}]`, width, totalWidth)) {
-								lines.push(line === "" ? "" : electric(AMBER, line));
-							}
-						}
-						return [...cmd, ...lines];
-					},
+					body: expandedOutput,
 				},
 			);
 		},

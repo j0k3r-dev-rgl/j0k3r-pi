@@ -57,6 +57,7 @@ const { DEFAULT_BASH_TIMEOUT_SECONDS, applyBashTimeout, registerNativeToolOverri
 	"../src/tools/index.ts",
 );
 const { bashRenderers, createShellRenderers, powershellRenderers } = await import("../src/render/bashRenderer.ts");
+const { codemodeRenderers } = await import("../src/render/codemodeRenderer.ts");
 const {
 	editRenderers,
 	findRenderers,
@@ -152,7 +153,7 @@ test("bash keeps its default timeout wrapper and explicit timeouts pass through"
 	assert.equal(typeof pi.tools.get("bash").execute, "function");
 });
 
-test("powershell keeps one compact shell row while bash renders concise status plus full orange command", () => {
+test("powershell keeps one compact shell row while bash renders full orange $ command on top and status below", () => {
 	const psComponent = createShellRenderers("PS>").renderCall({ command: "echo hi", timeout: 120 }, theme, context());
 	const psLines = strip(psComponent.render(80));
 	assert.equal(psLines.length, 1, "powershell call slot is one row");
@@ -162,12 +163,12 @@ test("powershell keeps one compact shell row while bash renders concise status p
 	const bashComponent = bashRenderers.renderCall({ command: "echo first\n\necho third", timeout: 120 }, theme, context());
 	const rawBashLines = bashComponent.render(80);
 	const plainBashLines = strip(rawBashLines);
-	assert.match(plainBashLines[0], /^ \$ .*timeout 120s/);
-	assert.equal(plainBashLines[1], " echo first");
-	assert.equal(plainBashLines[2], " ");
-	assert.equal(plainBashLines[3], " echo third");
-	assert.ok(rawBashLines[1].includes("\x1b[1;38;2;255;140;0m"), "command lines use existing ORANGE foreground");
-	assert.ok(rawBashLines[3].includes("\x1b[1;38;2;255;140;0m"), "trailing command line uses existing ORANGE foreground");
+	assert.equal(plainBashLines[0], " $ echo first");
+	assert.equal(plainBashLines[1], " ");
+	assert.equal(plainBashLines[2], " echo third");
+	assert.match(plainBashLines[3], /^ ─ timeout 120s ─ ● /);
+	assert.ok(rawBashLines[0].includes("\x1b[1;38;2;255;140;0m"), "first $ command line uses existing ORANGE foreground");
+	assert.ok(rawBashLines[2].includes("\x1b[1;38;2;255;140;0m"), "trailing command line uses existing ORANGE foreground");
 });
 
 test("bash renders complete multiline/long commands in orange across all states and widths without clipping or hints", () => {
@@ -232,20 +233,21 @@ test("bash preserves exact leading/trailing spaces, tabs, blank lines, quotes, b
 			assert.ok(visibleWidth(line) <= 20, `overflow at width 20: ${JSON.stringify(line)}`);
 			assert.ok(strip([line])[0].startsWith(" "), `1-char left margin missing: ${JSON.stringify(line)}`);
 		}
-		// Strip ONLY the 1 leading display margin column to recover exact authored command
+		// Strip ONLY the 1 leading display margin column to recover exact authored command on top
 		const unmargined = strip(raw20).map((l) => l.slice(1));
-		// Find command start immediately after the wrapped header (command begins with leading blank line "")
-		const cmdStart = unmargined.indexOf("");
-		assert.ok(cmdStart >= 1, `wrapped header must precede leading blank command line, got ${JSON.stringify(unmargined)}`);
-		const cmdSlice = unmargined.slice(cmdStart);
-		assert.equal(cmdSlice[0], "", "leading blank line preserved");
-		assert.ok(cmdSlice[1].startsWith("    indented_long_"), `leading spaces preserved on soft-wrap, got ${JSON.stringify(cmdSlice[1])}`);
-		const unwrappedLead = cmdSlice.slice(1, 4).join("");
+		// Leading blank line starts with "$" on line 0, followed by exact command lines, then "─ timeout..."
+		assert.equal(unmargined[0], "$", "leading blank line renders prompt '$' on line 0");
+		const statusStart = unmargined.findIndex((l) => l.startsWith("─ timeout"));
+		assert.ok(statusStart >= 7, `status line must appear below command, got ${JSON.stringify(unmargined)}`);
+		const cmdSlice = unmargined.slice(1, statusStart);
+		assert.ok(cmdSlice[0].startsWith("    indented_long_"), `leading spaces preserved on soft-wrap, got ${JSON.stringify(cmdSlice[0])}`);
+		const unwrappedLead = cmdSlice.slice(0, 3).join("");
 		assert.equal(unwrappedLead, "    indented_long_" + "k".repeat(30) + "   ", "trailing spaces preserved across soft-wrap");
-		const unwrappedTab = cmdSlice.slice(4, 6).join("");
+		const unwrappedTab = cmdSlice.slice(3, 5).join("");
 		assert.equal(unwrappedTab, "      echo \"a'b\" \\\\ 'x\\ny'", "tabs, quotes, backslashes, and literal \\n preserved");
-		assert.equal(cmdSlice[6], "", "internal blank line preserved");
-		assert.equal(cmdSlice[7], "  trailing   ", "short line leading/trailing spaces preserved verbatim");
+		assert.equal(cmdSlice[5], "", "internal blank line preserved");
+		assert.equal(cmdSlice[6], "  trailing   ", "short line leading/trailing spaces preserved verbatim");
+		assert.equal(cmdSlice[7], "", "trailing blank line preserved");
 	}
 	assert.equal(exactCmd, snapshotCmd, "command string never mutated");
 });
@@ -397,7 +399,11 @@ test("bash retains standalone CR and CRLF verbatim without normalization across 
 		);
 		for (const comp of [callComp, resComp]) {
 			const lines80 = strip(comp.render(80));
-			const unmargined80 = lines80.slice(1).map((l) => l.slice(1)).join("\n");
+			const statusIdx80 = lines80.findIndex((l) => l.startsWith(" ─ timeout"));
+			assert.ok(statusIdx80 >= 1, `width 80 status line must follow command: ${JSON.stringify(lines80)}`);
+			const cmdLines80 = lines80.slice(0, statusIdx80).map((l) => l.slice(1));
+			cmdLines80[0] = cmdLines80[0] === "$" ? "" : cmdLines80[0].replace(/^\$ /, "");
+			const unmargined80 = cmdLines80.join("\n");
 			assert.equal(unmargined80, cmd, `width 80 must recover exact CR/CRLF command ${JSON.stringify(cmd)}`);
 
 			const lines4 = strip(comp.render(4));
@@ -405,20 +411,11 @@ test("bash retains standalone CR and CRLF verbatim without normalization across 
 				assert.ok(visibleWidth(l) <= 4);
 				assert.ok(l.startsWith(" "), "width 4 keeps 1-col left margin");
 			}
-			// Determine wrapped header line count using a single-char command render at the same timestamp
-			const now = Date.now();
-			const headerProbe =
-				comp === callComp
-					? bashRenderers.renderCall({ command: "x", timeout: 120 }, theme, context({ state: { startedAt: now } }))
-					: bashRenderers.renderResult(
-							{ content: [{ type: "text", text: "ok" }], details: undefined },
-							{ expanded: false, isPartial: false },
-							theme,
-							context({ args: { command: "x", timeout: 120 }, state: { startedAt: now, endedAt: now } }),
-						);
-			const headerLen4 = strip(headerProbe.render(4)).length - 1;
-			// Undo soft-wraps across physical lines emitted by each logical split
-			const combined4 = lines4.slice(headerLen4).map((l) => l.slice(1)).join("");
+			const statusIdx4 = lines4.findIndex((l) => l.startsWith(" ─"));
+			assert.ok(statusIdx4 >= 1, `width 4 status line must follow command: ${JSON.stringify(lines4)}`);
+			const cmdLines4 = lines4.slice(0, statusIdx4).map((l) => l.slice(1));
+			cmdLines4[0] = cmdLines4[0] === "$" ? "" : cmdLines4[0].replace(/^\$ /, "");
+			const combined4 = cmdLines4.join("");
 			assert.equal(combined4, cmd.replace(/\n/g, ""), `width 4 keeps all authored CR characters for ${JSON.stringify(cmd)}`);
 		}
 	}
@@ -445,14 +442,16 @@ test("width 2 omits left margin only on lines needing an intact wide grapheme an
 	assert.ok(plain2.includes(" e\u0301"), "width-1 combining grapheme retains left margin");
 	assert.ok(plain2.includes(" X") && plain2.includes(" Y"), "expanded output narrow chars retain margin");
 
-	// Reconstruct command portion cleanly by stripping margin only where present
+	// Reconstruct command portion (on top after "$"), status line below, and expanded output last
+	assert.equal(plain2[0], " $", "width 2 starts with margined prompt '$'");
 	const cmdStart = plain2.indexOf(" A");
+	const statusStart = plain2.indexOf(" ─");
 	const outStart = plain2.indexOf(" X");
-	assert.ok(cmdStart >= 1 && outStart > cmdStart, "wrapped header precedes command and expanded output");
-	const headerPlain2 = plain2.slice(0, cmdStart).map((l) => (l.startsWith(" ") ? l.slice(1) : l)).join("");
-	assert.ok(headerPlain2.includes("timeout120s(default)") || headerPlain2.includes("timeout 120s (default)"), `wrapped width-2 header keeps timeout status: ${headerPlain2}`);
-	const cmdReconstructed = plain2.slice(cmdStart, outStart).map((l) => (l.startsWith(" ") ? l.slice(1) : l)).join("");
+	assert.ok(cmdStart === 1 && statusStart > cmdStart && outStart > statusStart, `expected command -> status -> output at width 2, got ${JSON.stringify(plain2)}`);
+	const cmdReconstructed = plain2.slice(cmdStart, statusStart).map((l) => (l.startsWith(" ") ? l.slice(1) : l)).join("");
 	assert.equal(cmdReconstructed, wideCmd);
+	const statusPlain2 = plain2.slice(statusStart, outStart).map((l) => (l.startsWith(" ") ? l.slice(1) : l)).join("");
+	assert.ok(statusPlain2.includes("timeout120s(default)") || statusPlain2.includes("timeout 120s (default)"), `wrapped width-2 status keeps timeout: ${statusPlain2}`);
 
 	// Normal widths >= 3 always retain 1-col margin even on wide graphemes
 	for (const w of [3, 10]) {
@@ -746,18 +745,20 @@ test("D4: bash and powershell display truthful timeout status and live elapsed/r
 	let fakeNow = 1_000_000;
 	Date.now = () => fakeNow;
 	try {
-		// 1. Explicit positive timeout on bash: running elapsed + remaining, then completed
+		// 1. Explicit positive timeout on bash: $ command on top, ─ timeout Xs + elapsed/remaining directly below
 		const bashExplicitState = {};
 		const bashExplicitCall = bashRenderers.renderCall({ command: "sleep 10", timeout: 30 }, customTheme, context({ state: bashExplicitState }));
-		const bashCall0 = strip(bashExplicitCall.render(120))[0];
-		assert.match(bashCall0, /timeout 30s/, "bash explicit call shows timeout 30s");
+		const bashCall0Lines = strip(bashExplicitCall.render(120));
+		assert.equal(bashCall0Lines[0], " $ sleep 10", "bash explicit call puts $ command on top");
+		const bashCall0 = bashCall0Lines[1];
+		assert.match(bashCall0, /^ ─ timeout 30s/, "bash explicit call shows ─ timeout 30s below command");
 		assert.doesNotMatch(bashCall0, /\(default\)/, "explicit timeout is not labeled default");
 		assert.match(bashCall0, /0\.0s elapsed/, "bash explicit call shows live elapsed");
 		assert.match(bashCall0, /30\.0s remaining/, "bash explicit call shows live remaining");
 
 		// Advance clock 10s while still running
 		fakeNow += 10_000;
-		const bashCall10 = strip(bashExplicitCall.render(120))[0];
+		const bashCall10 = strip(bashExplicitCall.render(120))[1];
 		assert.match(bashCall10, /10\.0s elapsed/, "elapsed advances live while running");
 		assert.match(bashCall10, /20\.0s remaining/, "remaining counts down live while running");
 
@@ -769,14 +770,14 @@ test("D4: bash and powershell display truthful timeout status and live elapsed/r
 			context({ args: { command: "sleep 10", timeout: 30 }, state: bashExplicitState }),
 		);
 		fakeNow += 5_000;
-		const bashPartial15 = strip(bashPartial.render(120))[0];
-		assert.match(bashPartial15, /timeout 30s/, "bash partial result shows timeout 30s");
+		const bashPartial15 = strip(bashPartial.render(120))[1];
+		assert.match(bashPartial15, /^ ─ timeout 30s/, "bash partial result shows timeout 30s");
 		assert.match(bashPartial15, /15\.0s elapsed/, "bash partial result shows live elapsed");
 		assert.match(bashPartial15, /15\.0s remaining/, "bash partial result shows live remaining");
 
 		// Advance past timeout: remaining clamps cleanly at 0.0s
 		fakeNow += 25_000;
-		const bashPartialOver = strip(bashPartial.render(120))[0];
+		const bashPartialOver = strip(bashPartial.render(120))[1];
 		assert.match(bashPartialOver, /40\.0s elapsed/, "elapsed keeps advancing past timeout");
 		assert.match(bashPartialOver, /0\.0s remaining/, "remaining clamps cleanly at 0.0s");
 
@@ -787,8 +788,10 @@ test("D4: bash and powershell display truthful timeout status and live elapsed/r
 			customTheme,
 			context({ args: { command: "sleep 10", timeout: 30 }, state: bashExplicitState }),
 		);
-		const bashDoneLine = strip(bashDone.render(120))[0];
-		assert.match(bashDoneLine, /timeout 30s/, "bash completed result keeps timeout 30s");
+		const bashDoneLines = strip(bashDone.render(120));
+		assert.equal(bashDoneLines[0], " $ sleep 10", "bash completed result keeps $ command on top");
+		const bashDoneLine = bashDoneLines[1];
+		assert.match(bashDoneLine, /^ ─ timeout 30s/, "bash completed result keeps ─ timeout 30s");
 		assert.match(bashDoneLine, /Took 40\.0s/, "bash completed result shows final elapsed");
 		assert.equal(bashExplicitState.interval, undefined, "timer cleared on completion");
 
@@ -796,13 +799,13 @@ test("D4: bash and powershell display truthful timeout status and live elapsed/r
 		for (const omitted of [undefined, 0, -10]) {
 			const st = {};
 			const call = bashRenderers.renderCall({ command: "echo default", timeout: omitted }, customTheme, context({ state: st }));
-			const line0 = strip(call.render(120))[0];
-			assert.match(line0, /timeout 120s \(default\)/, `bash timeout=${omitted} call shows timeout 120s (default)`);
+			const line0 = strip(call.render(120))[1];
+			assert.match(line0, /^ ─ timeout 120s \(default\)/, `bash timeout=${omitted} call shows timeout 120s (default)`);
 			assert.match(line0, /0\.0s elapsed/, `bash timeout=${omitted} call shows elapsed`);
 			assert.match(line0, /2m 0s remaining/, `bash timeout=${omitted} call shows 120s remaining`);
 
 			fakeNow += 20_000;
-			const line20 = strip(call.render(120))[0];
+			const line20 = strip(call.render(120))[1];
 			assert.match(line20, /20\.0s elapsed/, `bash timeout=${omitted} elapsed advances`);
 			assert.match(line20, /1m 40s remaining/, `bash timeout=${omitted} remaining counts down`);
 
@@ -812,8 +815,8 @@ test("D4: bash and powershell display truthful timeout status and live elapsed/r
 				customTheme,
 				context({ args: { command: "echo default", timeout: omitted }, state: st }),
 			);
-			const doneLine = strip(done.render(120))[0];
-			assert.match(doneLine, /timeout 120s \(default\)/, `bash timeout=${omitted} result keeps timeout 120s (default)`);
+			const doneLine = strip(done.render(120))[1];
+			assert.match(doneLine, /^ ─ timeout 120s \(default\)/, `bash timeout=${omitted} result keeps timeout 120s (default)`);
 		}
 
 		// 3. Powershell: explicit timeout shows timeout Xs + elapsed/remaining; omitted/non-positive shows no timeout
@@ -854,4 +857,92 @@ test("D4: bash and powershell display truthful timeout status and live elapsed/r
 	} finally {
 		Date.now = realNow;
 	}
+});
+
+test("codemode renders header plus compact nested calls list live, completed, failed, and expanded without code= boilerplate", () => {
+	const home = process.env.HOME || "/home/j0k3r";
+	const script = `const results = await Promise.allSettled([\n  tools.bash({ command: "git status --short" }),\n  tools.read({ path: "${home}/app/index.ts", offset: 1, limit: 20 }),\n  tools.read({ path: "${home}/app/missing.ts" }),\n]);\nreturn results;`;
+
+	// 1. Call slot shows detected tool names instead of code=const results = await Promise.allSettled
+	const callLines = strip(codemodeRenderers.renderCall({ code: script }, customTheme, context()).render(120));
+	assert.equal(callLines.length, 1);
+	assert.match(callLines[0], /codemode ─ bash, read×2 ─ ● running/);
+	assert.doesNotMatch(callLines[0], /code=const results/);
+
+	// 2. Partial result shows live nested call statuses
+	const partialCalls = [
+		{ id: "c/1", name: "bash", args: JSON.stringify({ command: "git status --short" }), status: "ok", durationMs: 14 },
+		{ id: "c/2", name: "read", args: JSON.stringify({ path: `${home}/app/index.ts`, offset: 1, limit: 20 }), status: "running" },
+	];
+	const partialLines = strip(
+		codemodeRenderers
+			.renderResult(
+				{ content: [], details: { calls: partialCalls } },
+				{ expanded: false, isPartial: true },
+				customTheme,
+				context({ args: { code: script } }),
+			)
+			.render(120),
+	);
+	assert.match(partialLines[0], /codemode ─ 2 calls ─ ● 1\/2 done · 1 running/);
+	assert.match(partialLines[1], /^ ↳ ✓ bash git status --short 14ms$/);
+	assert.match(partialLines[2], /^ ↳ ● read ~\/app\/index\.ts:1-20$/);
+
+	// 3. Completed collapsed result shows header + all nested calls with wall time and failed count
+	const doneCalls = [
+		{ id: "c/1", name: "bash", args: JSON.stringify({ command: "git status --short" }), status: "ok", durationMs: 12 },
+		{ id: "c/2", name: "read", args: JSON.stringify({ path: `${home}/app/index.ts`, offset: 1, limit: 20 }), status: "ok", durationMs: 3 },
+		{ id: "c/3", name: "read", args: JSON.stringify({ path: `${home}/app/missing.ts` }), status: "error", durationMs: 2, error: "ENOENT: no such file" },
+	];
+	const resultPayload = {
+		content: [
+			{ type: "text", text: "Script completed\nWall time 0.2 seconds\nOutput:\n" },
+			{ type: "text", text: "[\n  {\"ok\":true}\n]" },
+		],
+		details: { calls: doneCalls, fullOutputPath: "/tmp/pi-codemode-full.txt" },
+	};
+	const collapsedLines = strip(
+		codemodeRenderers
+			.renderResult(resultPayload, { expanded: false, isPartial: false }, customTheme, context({ args: { code: script } }))
+			.render(120),
+	);
+	assert.equal(collapsedLines.length, 4);
+	assert.match(collapsedLines[0], /^ codemode ─ 3 calls \(1 failed\) ─ ✓ 0\.2s$/);
+	assert.match(collapsedLines[1], /^ ↳ ✓ bash git status --short 12ms$/);
+	assert.match(collapsedLines[2], /^ ↳ ✓ read ~\/app\/index\.ts:1-20 3ms$/);
+	assert.match(collapsedLines[3], /^ ↳ ✗ read ~\/app\/missing\.ts 2ms$/);
+	assert.ok(!collapsedLines.join("\n").includes("…"), "no ellipsis clipping");
+
+	// 4. Expanded result reveals per-call errors, script, stripped output (muted), and full output path
+	const expandedRaw = codemodeRenderers
+		.renderResult(resultPayload, { expanded: true, isPartial: false }, customTheme, context({ args: { code: script } }))
+		.render(120);
+	const expandedPlain = strip(expandedRaw).join("\n");
+	assert.match(expandedPlain, /ENOENT: no such file/, "expanded shows per-call error");
+	assert.match(expandedPlain, /─ script/, "expanded includes script section");
+	assert.match(expandedPlain, /Promise\.allSettled/, "expanded includes script content");
+	assert.match(expandedPlain, /─ output/, "expanded includes output section");
+	assert.match(expandedPlain, /"ok":true/, "expanded includes script output");
+	assert.doesNotMatch(expandedPlain, /Script completed/, "boilerplate script header stripped from output");
+	assert.match(expandedPlain, /\[Full output: \/tmp\/pi-codemode-full\.txt\]/, "full output path preserved");
+	const outputLine = expandedRaw.find((l) => strip([l])[0].includes('"ok":true'));
+	assert.ok(outputLine?.includes(CUSTOM_MUTED_ANSI), `expanded output uses muted theme token: ${JSON.stringify(outputLine)}`);
+
+	// 5. Failed script extracts Script error headline and stays width-safe across widths 0/1/2/24/80
+	const failedComp = codemodeRenderers.renderResult(
+		{
+			content: [{ type: "text", text: "Script failed\nWall time 0.1 seconds\nOutput:\nScript error: ReferenceError: foo is not defined" }],
+			details: { calls: doneCalls },
+		},
+		{ expanded: false, isPartial: false },
+		customTheme,
+		context({ args: { code: script }, isError: true }),
+	);
+	assert.deepEqual(failedComp.render(0), []);
+	assert.deepEqual(failedComp.render(1), [" "]);
+	for (const width of [2, 10, 24, 80]) {
+		const raw = failedComp.render(width);
+		for (const line of raw) assert.ok(visibleWidth(line) <= width, `codemode@${width} overflow`);
+	}
+	assert.match(strip(failedComp.render(120))[0], /✗ ReferenceError: foo is not defined/);
 });

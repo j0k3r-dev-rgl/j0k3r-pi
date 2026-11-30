@@ -1153,23 +1153,27 @@ test("REAL bash multiline orange command matrix via ToolExecutionComponent (all 
 		assertWidthSafe(raw, 20, `bash exact-ws exp=${exp}`);
 		assertSingleLeftMargin(raw, `bash exact-ws exp=${exp}`, { hasHostSpacer: true, allowLeadingContentSpaces: true });
 		const plainLines = raw.map(stripAnsi);
-		// Note ToolExecutionComponent adds 1 leading empty spacer line, then wrapped header lines, then command lines
-		const headerStart = plainLines.findIndex((l) => l.startsWith(" $"));
-		assert.ok(headerStart >= 0, `expected header starting with " $", got ${JSON.stringify(plainLines)}`);
-		const headerEnd = plainLines.findIndex((l, idx) => idx >= headerStart && l.includes("Took"));
-		assert.ok(headerEnd >= headerStart, `expected wrapped header to preserve status "Took", got ${JSON.stringify(plainLines)}`);
-		const wrappedHeader = plainLines.slice(headerStart, headerEnd + 1).join(" ");
-		assert.match(wrappedHeader, /timeout 120s/, "wrapped header preserves timeout");
-		assert.ok(!wrappedHeader.includes("…"), "wrapped header has no ellipsis");
-		const unmargined = plainLines.slice(headerEnd + 1).map((l) => l.slice(1));
-		assert.equal(unmargined[0], "", "leading blank line preserved");
-		assert.ok(unmargined[1].startsWith("    lead_"), `leading spaces preserved on wrap: ${JSON.stringify(unmargined[1])}`);
-		const unwrappedLead = unmargined.slice(1, 4).join("");
+		// Note ToolExecutionComponent adds 1 leading empty spacer line, then $ command lines on top, then ─ timeout... status below
+		const cmdStart = plainLines.findIndex((l) => l === " $");
+		assert.ok(cmdStart >= 0, `expected leading blank command to start with " $", got ${JSON.stringify(plainLines)}`);
+		const statusStart = plainLines.findIndex((l, idx) => idx > cmdStart && l.startsWith(" ─ timeout"));
+		assert.ok(statusStart > cmdStart, `expected status line below command, got ${JSON.stringify(plainLines)}`);
+		const statusEnd = plainLines.findIndex((l, idx) => idx >= statusStart && l.includes("Took"));
+		assert.ok(statusEnd >= statusStart, `expected wrapped status line to preserve "Took", got ${JSON.stringify(plainLines)}`);
+		const wrappedStatus = plainLines.slice(statusStart, statusEnd + 1).join(" ");
+		assert.match(wrappedStatus, /timeout 120s/, "wrapped status preserves timeout");
+		assert.ok(!wrappedStatus.includes("…"), "wrapped status has no ellipsis");
+		const unmargined = plainLines.slice(cmdStart + 1, statusStart).map((l) => l.slice(1));
+		assert.ok(unmargined[0].startsWith("    lead_"), `leading spaces preserved on wrap: ${JSON.stringify(unmargined[0])}`);
+		const unwrappedLead = unmargined.slice(0, 3).join("");
 		assert.equal(unwrappedLead, "    lead_" + "q".repeat(35) + "   ", "trailing spaces preserved across soft-wrap");
-		const unwrappedTab = unmargined.slice(4, 6).join("");
+		const unwrappedTab = unmargined.slice(3, 5).join("");
 		assert.equal(unwrappedTab, "   quote \"a'b\" \\\\ 'x\\ny'", "tabs, quotes, backslashes and literal \\n preserved verbatim");
-		assert.equal(unmargined[6], "", "internal blank line preserved");
-		assert.equal(unmargined[7], "  end   ", "leading/trailing spaces on short line preserved");
+		assert.equal(unmargined[5], "", "internal blank line preserved");
+		assert.equal(unmargined[6], "  end   ", "leading/trailing spaces on short line preserved");
+		if (exp) {
+			assert.ok(plainLines.slice(statusEnd + 1).some((l) => l.includes("done")), "expanded output follows status line");
+		}
 	}
 });
 
@@ -1304,10 +1308,16 @@ test("REAL bash CR/CRLF retention and width-2 wide-grapheme exception across the
 		const lines = crComp.render(80);
 		assertWidthSafe(lines, 80, `bash-cr exp=${exp}`);
 		const plain = lines.slice(1).map((l) => stripAnsi(l));
-		const cmdStart = plain.findIndex((l) => l.startsWith(" $"));
-		const cmdEnd = exp ? plain.findIndex((l, idx) => idx > cmdStart && l.includes("ok")) : plain.length;
-		const recovered = plain.slice(cmdStart + 1, cmdEnd).map((l) => l.slice(1)).join("\n");
+		const cmdStart = plain.findIndex((l) => l.startsWith(" $ "));
+		const statusStart = plain.findIndex((l, idx) => idx > cmdStart && l.startsWith(" ─ timeout"));
+		assert.ok(cmdStart >= 0 && statusStart > cmdStart, `exp=${exp}: expected $ command before ─ timeout, got ${JSON.stringify(plain)}`);
+		const cmdLines = plain.slice(cmdStart, statusStart).map((l) => l.slice(1));
+		cmdLines[0] = cmdLines[0].replace(/^\$ /, "");
+		const recovered = cmdLines.join("\n");
 		assert.equal(recovered, crCommand, `exp=${exp}: exact CR/CRLF command must survive without normalization`);
+		if (exp) {
+			assert.ok(plain.slice(statusStart + 1).some((l) => l.includes("ok")), "expanded output follows status line");
+		}
 	}
 
 	// 2. Width 2: A漢B and wide emoji/combining sequences retain every grapheme intact across theme bash, read, unknown fallback, and notifications
@@ -1667,5 +1677,67 @@ test("MINI-008 D4 Option A: truthful bash and powershell timeout display (explic
 	assert.doesNotMatch(psOmittedRunning, /remaining/i, "powershell omitted timeout running omits remaining");
 	const psOmittedDone = renderShell("powershell", psDef, { command: "Get-Date" });
 	assert.match(psOmittedDone, /no timeout/, "powershell omitted timeout displays no timeout when completed");
+});
+
+test("REAL codemode renders compact header plus live/completed nested calls list via ToolExecutionComponent", { skip }, async () => {
+	const h = await realOwnerHarness();
+	const def = h.resolve("codemode");
+	const home = process.env.HOME || "/home/j0k3r";
+	const script = `const r = await Promise.allSettled([\n  tools.bash({ command: "git status --short" }),\n  tools.read({ path: "${home}/src/app.ts" }),\n]);\nreturn r;`;
+	const calls = [
+		{ id: "cm/1", name: "bash", args: JSON.stringify({ command: "git status --short" }), status: "ok", durationMs: 11 },
+		{ id: "cm/2", name: "read", args: JSON.stringify({ path: `${home}/src/app.ts` }), status: "error", durationMs: 4, error: "ENOENT missing" },
+	];
+
+	const comp = new ToolExecutionComponent("codemode", "cm-real-1", { code: script }, { outputPad: 0 }, def, h.ui, h.realRoot);
+	comp.markExecutionStarted();
+	comp.setArgsComplete();
+
+	// Running before first partial result shows tool preview, never code=const r = await Promise.allSettled
+	const runningLines = comp.render(100);
+	assertWidthSafe(runningLines, 100, "codemode running");
+	assertSingleLeftMargin(runningLines, "codemode running", { hasHostSpacer: true, totalWidth: 100 });
+	assertNoGeneratedDecoration(runningLines, "codemode running");
+	const runningPlain = stripAnsi(runningLines.join("\n"));
+	assert.match(runningPlain, /codemode ─ bash, read ─ ● running/);
+	assert.doesNotMatch(runningPlain, /code=const r/);
+
+	// Completed collapsed shows header + nested calls list
+	comp.updateResult(
+		{
+			content: [
+				{ type: "text", text: "Script completed\nWall time 0.3 seconds\nOutput:\n" },
+				{ type: "text", text: "final output marker" },
+			],
+			details: { calls },
+			isError: false,
+		},
+		false,
+	);
+	for (const width of [0, 1, 2, 10, 24, 80, 120]) {
+		const lines = comp.render(width);
+		assertWidthSafe(lines, width, `codemode collapsed@${width}`);
+		if (width > 0) {
+			assertNoGeneratedDecoration(lines, `codemode collapsed@${width}`);
+			assertSingleLeftMargin(lines, `codemode collapsed@${width}`, { hasHostSpacer: true, totalWidth: width });
+		}
+		if (width >= 2) assert.ok(!stripAnsi(lines.join("\n")).includes("…"), `codemode@${width}: no ellipsis`);
+	}
+	const collapsedPlain = comp.render(100).map(stripAnsi).join("\n");
+	assert.match(collapsedPlain, /codemode ─ 2 calls \(1 failed\) ─ ✓ 0\.3s/);
+	assert.match(collapsedPlain, /↳ ✓ bash git status --short 11ms/);
+	assert.match(collapsedPlain, /↳ ✗ read ~\/src\/app\.ts 4ms/);
+	assert.doesNotMatch(collapsedPlain, /final output marker/, "output stays collapsed until expanded");
+
+	// Expanded reveals per-call errors, script, and full output
+	comp.setExpanded(true);
+	const expandedLines = comp.render(100);
+	assertWidthSafe(expandedLines, 100, "codemode expanded");
+	assertNoGeneratedDecoration(expandedLines, "codemode expanded");
+	const expandedPlain = expandedLines.map(stripAnsi).join("\n");
+	assert.match(expandedPlain, /ENOENT missing/);
+	assert.match(expandedPlain, /─ script/);
+	assert.match(expandedPlain, /─ output/);
+	assert.match(expandedPlain, /final output marker/);
 });
 
