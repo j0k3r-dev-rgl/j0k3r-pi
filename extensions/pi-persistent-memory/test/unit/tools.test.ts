@@ -172,11 +172,15 @@ test('Memory guidance: all nine registered tools expose actionable prompt guidel
   }
 });
 
-test('Memory guidance: save documents replacement, deduplication, confirmation and safety boundaries', () => {
+test('Memory guidance: save documents replacement, deduplication, confirmation, closure trigger and safety boundaries', () => {
   const save = createMemoryTools().find((tool) => tool.name === 'memory_save')!;
-  const guidance = [save.description, ...(save.promptGuidelines ?? [])].join(' ');
+  const promptGuidelines = (save.promptGuidelines ?? []).join(' ');
+  const guidance = [save.description, promptGuidelines].join(' ');
   for (const concept of [/confirmed/i, /topic_key/, /replace/i, /memory_get/, /source/i, /committed/, /indexing_status/, /secret/i, /session_summary/, /explicit.*user request/i]) {
     assert.match(guidance, concept);
+  }
+  for (const trigger of [/before closing/i, /no separate.*request/i]) {
+    assert.match(promptGuidelines, trigger);
   }
   assert.match((save.parameters as any).properties.content.description, /replace/i);
   assert.match((save.parameters as any).properties.scope.description, /global/);

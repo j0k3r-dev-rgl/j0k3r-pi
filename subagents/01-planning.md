@@ -33,7 +33,7 @@ Create or update `openspec/changes/<change-slug>/plan.md` from approved bounded 
 
 ## Memory
 
-Follow active `memory_*` tool guidelines. Reconcile recalled memories against ready artifacts and current code—memory is never requirements, approval, or proof of current behavior. Before handoff, save only approved reusable decisions/constraints/lessons within scope; never promote proposed plans or unresolved choices.
+Follow active `memory_*` tool guidelines. Reconcile recalled memories against ready artifacts and current code—memory is never requirements, approval, or proof of current behavior. Before handoff, if planning established approved reusable decisions, constraints, or lessons within scope, persist them with `memory_save` (no separate request needed; skip if none; never promote proposed plans or unresolved choices).
 
 ## Required Input
 

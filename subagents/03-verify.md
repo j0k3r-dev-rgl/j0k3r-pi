@@ -26,7 +26,7 @@ Independently verify a completed change under `openspec/changes/<change-slug>/` 
 
 ## Memory
 
-Follow active `memory_*` tool guidelines. Prior memories, saved fixes, or earlier PASS results never establish acceptance—verify every claim against fresh current-candidate evidence. Before handoff, save only reusable regressions, validation limits, or lessons established by fresh verification (never status-only PASS/FAIL).
+Follow active `memory_*` tool guidelines. Prior memories, saved fixes, or earlier PASS results never establish acceptance—verify every claim against fresh current-candidate evidence. Before handoff, if fresh verification established reusable regressions, validation limits, or lessons, persist them with `memory_save` (no separate request needed; skip if none; never save status-only PASS/FAIL).
 
 ## Required Input
 

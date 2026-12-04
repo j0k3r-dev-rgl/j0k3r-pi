@@ -45,7 +45,7 @@ Perform explicitly authorized, bounded deep research and write exactly two Markd
 
 ## Memory
 
-Follow active `memory_*` tool guidelines. Cite `memory:<id>` only as historical context and corroborate material claims with current authorized sources. Before handoff, save only confirmed reusable findings/root causes/conventions/lessons with source/context—never the report itself or volatile news.
+Follow active `memory_*` tool guidelines. Cite `memory:<id>` only as historical context and corroborate material claims with current authorized sources. Before handoff, if research established confirmed reusable findings, root causes, conventions, or lessons with source/context, persist them with `memory_save` (no separate request needed; skip if none; never save the report itself or volatile news).
 
 ## Required Input
 

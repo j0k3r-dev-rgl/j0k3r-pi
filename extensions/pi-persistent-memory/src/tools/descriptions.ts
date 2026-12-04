@@ -54,7 +54,7 @@ export const MEMORY_TOOL_GUIDELINES = {
     'Use memory_history only for past user prompts/instructions in the current project (never for curated knowledge; use memory_search/memory_get instead).',
   ],
   memory_save: [
-    'Use memory_save for confirmed reusable decisions, conventions, verified fixes, lessons, or explicit preferences; skip if no durable learning and exclude secrets, progress, raw logs, artifacts, or speculation.',
+    'Before closing work or handing off when confirmed reusable decisions, conventions, verified fixes, lessons, or explicit preferences were established, persist or update them with memory_save within approved scope (no separate user request is needed; skip if no durable learning, honor explicit no-memory-write limits, and exclude secrets, progress, raw logs, artifacts, or speculation).',
     'Before updating via memory_save, read existing content with memory_get to preserve valid facts; check committed/indexing_status and never retry pending embeddings as a duplicate insert. Save session_summary only on explicit user request.',
   ],
   memory_search: [
