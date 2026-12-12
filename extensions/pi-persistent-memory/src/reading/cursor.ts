@@ -51,8 +51,8 @@ export function computeDeletedDatasetFingerprint(
   scopeKey: string | null,
 ): string {
   const query = scopeType === 'scope'
-    ? 'SELECT id, updated_at, deleted_at FROM memories WHERE deleted_at IS NOT NULL AND scope_key = ? ORDER BY id;'
-    : 'SELECT id, updated_at, deleted_at FROM memories WHERE deleted_at IS NOT NULL ORDER BY id;';
+    ? 'SELECT id, updated_at, deleted_at FROM memories WHERE deleted_at IS NOT NULL AND superseded_at IS NULL AND scope_key = ? ORDER BY id;'
+    : 'SELECT id, updated_at, deleted_at FROM memories WHERE deleted_at IS NOT NULL AND superseded_at IS NULL ORDER BY id;';
 
   const rows = scopeType === 'scope'
     ? (db.prepare(query).all(scopeKey) as Array<{ id: number; updated_at: string; deleted_at: string }>)
@@ -71,8 +71,8 @@ export function computeContextDatasetFingerprint(
   scopeKey: string | null,
 ): string {
   const query = scopeType === 'scope'
-    ? 'SELECT id, content_version, updated_at FROM memories WHERE deleted_at IS NULL AND scope_key = ? ORDER BY id;'
-    : 'SELECT id, content_version, updated_at FROM memories WHERE deleted_at IS NULL ORDER BY id;';
+    ? 'SELECT id, content_version, updated_at FROM memories WHERE deleted_at IS NULL AND superseded_at IS NULL AND scope_key = ? ORDER BY id;'
+    : 'SELECT id, content_version, updated_at FROM memories WHERE deleted_at IS NULL AND superseded_at IS NULL ORDER BY id;';
 
   const rows = scopeType === 'scope'
     ? (db.prepare(query).all(scopeKey) as Array<{ id: number; content_version: number; updated_at: string }>)

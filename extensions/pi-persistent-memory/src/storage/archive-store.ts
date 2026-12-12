@@ -11,28 +11,67 @@ export function createWorkflowArchiveAtomic(
 ): WorkflowArchiveRecord {
   db.exec('BEGIN IMMEDIATE;');
   try {
-    const linkedMemoryRows = db.prepare(`
-      SELECT id FROM memories
-      WHERE scope_key = ?
-        AND deleted_at IS NULL
-        AND (
-          (created_at BETWEEN ? AND ?)
-          OR (updated_at BETWEEN ? AND ?)
-        )
-      ORDER BY id ASC;
-    `).all(
-      input.scopeKey,
-      input.startedAt,
-      input.finishedAt,
-      input.startedAt,
-      input.finishedAt,
-    ) as Array<{ id: number }>;
+    const promptScope = input.promptScope ?? 'session';
+    const targetSessionIds = input.promptSessionIds && input.promptSessionIds.length > 0
+      ? input.promptSessionIds
+      : [input.sessionId];
 
-    const linkedMemoryIds = linkedMemoryRows.map((row) => Number(row.id));
+    let linkedMemoryIds: number[] = [];
+    if (promptScope === 'window') {
+      const linkedMemoryRows = db.prepare(`
+        SELECT m.id FROM memories m
+        WHERE m.scope_key = ?
+          AND m.deleted_at IS NULL
+          AND m.superseded_at IS NULL
+          AND (
+            (m.created_at BETWEEN ? AND ?)
+            OR (m.updated_at BETWEEN ? AND ?)
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM workflow_archive_memories wam WHERE wam.memory_id = m.id
+          )
+        ORDER BY m.id ASC;
+      `).all(
+        input.scopeKey,
+        input.startedAt,
+        input.finishedAt,
+        input.startedAt,
+        input.finishedAt,
+      ) as Array<{ id: number }>;
+      linkedMemoryIds = linkedMemoryRows.map((row) => Number(row.id));
+    } else {
+      const seedValues = targetSessionIds.map(() => '(?)').join(', ');
+      const linkedMemoryRows = db.prepare(`
+        WITH RECURSIVE
+          seed_sessions(id) AS (VALUES ${seedValues}),
+          descendant_sessions(id) AS (
+            SELECT id FROM seed_sessions
+            UNION
+            SELECT s.id
+            FROM sessions s
+            JOIN descendant_sessions ds ON s.parent_session_id = ds.id
+          )
+        SELECT m.id FROM memories m
+        WHERE m.scope_key = ?
+          AND m.deleted_at IS NULL
+          AND m.superseded_at IS NULL
+          AND (
+            m.session_id IN (SELECT id FROM descendant_sessions)
+            OR m.invoking_parent_session_id IN (SELECT id FROM descendant_sessions)
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM workflow_archive_memories wam WHERE wam.memory_id = m.id
+          )
+        ORDER BY m.id ASC;
+      `).all(
+        ...targetSessionIds,
+        input.scopeKey,
+      ) as Array<{ id: number }>;
+      linkedMemoryIds = linkedMemoryRows.map((row) => Number(row.id));
+    }
 
     let linkedPromptIds: number[] = [];
     if (input.projectKey !== null) {
-      const promptScope = input.promptScope ?? 'session';
       if (promptScope === 'window') {
         const linkedPromptRows = db.prepare(`
           SELECT m.id FROM user_messages m
@@ -49,9 +88,6 @@ export function createWorkflowArchiveAtomic(
         ) as Array<{ id: number }>;
         linkedPromptIds = linkedPromptRows.map((row) => Number(row.id));
       } else {
-        const targetSessionIds = input.promptSessionIds && input.promptSessionIds.length > 0
-          ? input.promptSessionIds
-          : [input.sessionId];
         const placeholders = targetSessionIds.map(() => '?').join(', ');
         const linkedPromptRows = db.prepare(`
           SELECT m.id FROM user_messages m
@@ -108,6 +144,16 @@ export function createWorkflowArchiveAtomic(
       JSON.stringify(linkedPromptIds),
       input.sessionId,
     ) as unknown as WorkflowArchiveRecord;
+
+    if (linkedMemoryIds.length > 0) {
+      const insertMemoryClaim = db.prepare(`
+        INSERT INTO workflow_archive_memories (memory_id, archive_id)
+        VALUES (?, ?);
+      `);
+      for (const memoryId of linkedMemoryIds) {
+        insertMemoryClaim.run(memoryId, created.id);
+      }
+    }
 
     if (linkedPromptIds.length > 0) {
       const insertClaim = db.prepare(`

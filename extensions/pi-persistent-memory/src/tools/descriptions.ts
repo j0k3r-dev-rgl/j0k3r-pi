@@ -50,8 +50,16 @@ export const HISTORY_TOOL_DESCRIPTION =
 
 export const ARCHIVE_TOOL_DESCRIPTION =
   'Persist and query isolated workflow-archive traceability records (separate from memory_search). ' +
-  'action="save" supports two mutually exclusive modes: Planned Workflow via change_dir (workflow_type="planned", auto-derived slug and started_at) or Direct Orchestrator via markdown_content + slug (workflow_type="direct", synthetic direct.md manifest, optional started_at else finished_at); both require non-empty summary (for 384-d summary-only vectors) and a verified Git commit, linking project memories within [started_at, finished_at] and exclusively claiming unclaimed project user prompts 1-to-1 via prompt_scope="session" (default: current session or optional session_ids) or historical prompt_scope="window" fallback ([started_at, finished_at]). ' +
+  'action="save" supports two mutually exclusive modes: Planned Workflow via change_dir (workflow_type="planned", auto-derived slug and started_at) or Direct Orchestrator via markdown_content + slug (workflow_type="direct", synthetic direct.md manifest, optional started_at else finished_at); both require non-empty summary (for 384-d summary-only vectors) and a verified Git commit, exclusively claiming unclaimed active project memories and user prompts 1-to-1 via prompt_scope="session" (default: current session plus spawned child/descendant sessions, or optional session_ids) or historical prompt_scope="window" fallback ([started_at, finished_at]). ' +
   'action="search" queries isolated archives (hybrid default, semantic, fts5 over slug/summary/full Markdown); action="list" browses reverse-chronologically with optional slug, commit, workflow_type, and global filters; action="get" returns metadata and bounded 6 KiB paginated full Markdown; action="reindex" retries pending summary-only embeddings.';
+
+export const DEPRECATED_TOOL_DESCRIPTION =
+  'Inspect immutable deprecated (superseded) memories that were previously claimed by a workflow archive and replaced by newer active versions via memory_save. ' +
+  'action="search" runs offline lexical search over deprecated title, content, and topic_key (optional topic_key/limit/global); ' +
+  'action="list" browses deprecated records reverse-chronologically by superseded_at with archive_id metadata; ' +
+  'action="get" reads a deprecated record by positive integer id with UTF-8 pagination, superseded_at/superseded_by/supersedes_id, and archive_id; ' +
+  'action="chain" traces the complete ordered v1->v2->...->vN replacement lineage from an id or topic_key anchor (active or deprecated). ' +
+  'Scoped to the current resolved scope by default; global=true expands reads only and never grants writes.';
 
 // Pi core and lean subagents consume these only for active, allowlisted tools.
 export const MEMORY_TOOL_GUIDELINES = {
@@ -89,5 +97,8 @@ export const MEMORY_TOOL_GUIDELINES = {
   memory_archive: [
     'Use memory_archive for isolated workflow-archive traceability (never store full workflow Markdown in memory_save): Planned Workflow uses action="save" with change_dir, summary, and verified Git commit before workflow_record archive; Direct Orchestrator uses action="save" with markdown_content, slug, summary, and verified Git commit (no workflow_record archive).',
     'Use memory_archive search, list (optional workflow_type filter), get (follow next_cursor for full Markdown), and reindex to inspect or recover archived workflows without polluting memory_search.',
+  ],
+  memory_deprecated: [
+    'Use memory_deprecated (search, list, get, chain) only when auditing historical superseded versions of archive-claimed memories or tracing v1->vN replacement lineage; active knowledge remains in memory_search and memory_get.',
   ],
 };

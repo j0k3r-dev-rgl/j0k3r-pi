@@ -40,7 +40,7 @@ function createTempFixture(name: string): { dir: string; dbPath: string; cleanup
   };
 }
 
-test('Activation: Pi autodiscovers the root entrypoint and registers eleven tools without storage or network activity', async () => {
+test('Activation: Pi autodiscovers the root entrypoint and registers twelve tools without storage or network activity', async () => {
   const { dir, dbPath, cleanup } = createTempFixture('discovery');
   const originalFetch = globalThis.fetch;
   const storageState = () => existsSync(DEFAULT_DB_PATH)
@@ -67,7 +67,7 @@ test('Activation: Pi autodiscovers the root entrypoint and registers eleven tool
     assert.deepEqual(loaded.errors, []);
     assert.equal(loaded.extensions.length, 1);
     assert.deepEqual([...loaded.extensions[0].tools.keys()].sort(), [
-      'memory_archive', 'memory_context', 'memory_delete', 'memory_deleted_list', 'memory_entity',
+      'memory_archive', 'memory_context', 'memory_delete', 'memory_deleted_list', 'memory_deprecated', 'memory_entity',
       'memory_get', 'memory_history', 'memory_relation', 'memory_restore', 'memory_save', 'memory_search',
     ]);
     assert.equal(existsSync(dbPath), false);
@@ -96,7 +96,7 @@ test('Activation: session startup reports registered memory tools without creati
     createMemoryExtension(dbPath, { client: new OfflineE5Client() })(pi);
     assert.ok(handlers.has('session_start'), 'Registered tools should publish their own status');
     for (const handler of handlers.get('session_start')!) await handler({}, ctx);
-    assert.equal(statuses.get('pi-persistent-memory'), 'memory · 11 tools');
+    assert.equal(statuses.get('pi-persistent-memory'), 'memory · 12 tools');
     assert.equal(existsSync(dbPath), false);
     for (const handler of handlers.get('session_shutdown')!) await handler({ reason: 'quit' }, ctx);
     assert.equal(statuses.get('pi-persistent-memory'), undefined);

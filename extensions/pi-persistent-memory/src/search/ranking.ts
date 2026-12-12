@@ -74,6 +74,7 @@ export function executeSemanticSearch(
       JOIN memories m ON m.id = c.memory_id
       JOIN memory_vectors v ON v.rowid = c.id
       WHERE m.deleted_at IS NULL
+        AND m.superseded_at IS NULL
         AND m.indexing_status = 'indexed'
         AND c.content_version = m.content_version
         AND c.model_id = ?
@@ -208,6 +209,7 @@ export function executeLexicalSearch(
       JOIN memories m ON m.id = memory_fts.rowid
       WHERE memory_fts MATCH ?
         AND m.deleted_at IS NULL
+        AND m.superseded_at IS NULL
         ${scopeSql}
         AND memory_literal_coverage(m.title, m.content, ?) >= ${LEXICAL_COVERAGE_FLOOR}
       ORDER BY bm25_rank ASC, m.id ASC
@@ -227,6 +229,7 @@ export function executeLexicalSearch(
         memory_literal_coverage(m.title, m.content, ?) AS coverage
       FROM memories m
       WHERE m.deleted_at IS NULL
+        AND m.superseded_at IS NULL
         ${scopeSql}
         AND memory_literal_coverage(m.title, m.content, ?) >= ${LEXICAL_COVERAGE_FLOOR}
       ORDER BY m.id ASC
@@ -288,6 +291,7 @@ export function executeHybridSearch(
     JOIN memories m ON m.id = c.memory_id
     WHERE c.memory_id = ?
       AND m.deleted_at IS NULL
+      AND m.superseded_at IS NULL
       AND m.indexing_status = 'indexed'
       AND c.content_version = m.content_version
       AND c.model_id = ?

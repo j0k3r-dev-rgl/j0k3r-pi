@@ -160,6 +160,7 @@ export async function executeSaveTool(
         committed: res.committed,
         indexed: res.indexed,
         indexing_status: 'pending',
+        ...(res.supersededMemoryId !== null ? { superseded_memory_id: res.supersededMemoryId } : {}),
       });
     }
 
@@ -173,6 +174,7 @@ export async function executeSaveTool(
       scope: args.scope ?? opCtx.scope.kind,
       type: res.memory.type,
       topic_key: res.memory.topic_key,
+      ...(res.supersededMemoryId !== null ? { superseded_memory_id: res.supersededMemoryId } : {}),
     };
     if (res.error) {
       summaryContent.notice = `${res.error.category}: ${res.error.message}`;
@@ -183,6 +185,7 @@ export async function executeSaveTool(
       status: 'saved',
       indexing_status: res.memory.indexing_status,
       topic_key: res.memory.topic_key,
+      ...(res.supersededMemoryId !== null ? { superseded_memory_id: res.supersededMemoryId } : {}),
     });
   } catch (err: any) {
     return formatErrorResult(err.message);

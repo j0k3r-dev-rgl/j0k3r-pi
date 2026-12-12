@@ -50,12 +50,20 @@ export function createMemory(db: DatabaseSync, input: CreateMemoryInput): Memory
   }
 }
 
+export interface SaveMemoryAtomicResult {
+  memory: Memory;
+  supersededMemoryId: number | null;
+}
+
 export function replaceMemory(db: DatabaseSync, id: number, input: ReplaceMemoryInput): Memory {
   db.exec('BEGIN IMMEDIATE;');
   try {
     const existing = db.prepare('SELECT * FROM memories WHERE id = ? AND scope_key = ?;').get(id, input.scopeKey) as Memory | undefined;
     if (!existing) {
       throw new Error(`Memory ${id} not found in scope ${input.scopeKey}`);
+    }
+    if (existing.superseded_at !== null) {
+      throw new Error(`target_superseded: Memory ${id} is deprecated/superseded and immutable`);
     }
 
     // Remove from FTS if was active
@@ -117,27 +125,35 @@ export function saveMemoryAtomic(
   scopeKey: string,
   input: SaveMemoryInput,
   context: SaveMemoryContext,
-): Memory {
+): SaveMemoryAtomicResult {
   db.exec('BEGIN IMMEDIATE;');
   try {
     let targetId: number | undefined;
 
     if (input.id !== undefined) {
-      const existing = db.prepare('SELECT id, scope_key, topic_key, deleted_at FROM memories WHERE id = ?;').get(input.id) as {
+      const existing = db.prepare(
+        'SELECT id, scope_key, topic_key, deleted_at, superseded_at FROM memories WHERE id = ?;',
+      ).get(input.id) as {
         id: number;
         scope_key: string;
         topic_key: string | null;
         deleted_at: string | null;
+        superseded_at: string | null;
       } | undefined;
 
       if (!existing || existing.scope_key !== scopeKey) {
         throw new Error(`target_not_found: Memory ${input.id} not found in scope ${scopeKey}`);
       }
+      if (existing.superseded_at !== null) {
+        throw new Error(`target_superseded: Memory ${input.id} is deprecated/superseded and immutable`);
+      }
       if (existing.deleted_at !== null) {
         throw new Error(`target_deleted: Memory ${input.id} is deleted and requires restore`);
       }
       if (input.topicKey) {
-        const conflict = db.prepare('SELECT id FROM memories WHERE scope_key = ? AND topic_key = ? AND id != ?;').get(
+        const conflict = db.prepare(
+          'SELECT id FROM memories WHERE scope_key = ? AND topic_key = ? AND superseded_at IS NULL AND id != ?;',
+        ).get(
           scopeKey,
           input.topicKey,
           input.id,
@@ -148,7 +164,9 @@ export function saveMemoryAtomic(
       }
       targetId = input.id;
     } else if (input.topicKey) {
-      const existing = db.prepare('SELECT id, deleted_at FROM memories WHERE scope_key = ? AND topic_key = ?;').get(
+      const existing = db.prepare(
+        'SELECT id, deleted_at FROM memories WHERE scope_key = ? AND topic_key = ? AND superseded_at IS NULL;',
+      ).get(
         scopeKey,
         input.topicKey,
       ) as { id: number; deleted_at: string | null } | undefined;
@@ -162,16 +180,26 @@ export function saveMemoryAtomic(
     }
 
     let resultMemory: Memory;
+    let supersededMemoryId: number | null = null;
 
     if (targetId !== undefined) {
-      const existing = db.prepare('SELECT id, title, content, deleted_at FROM memories WHERE id = ? AND scope_key = ?;').get(targetId, scopeKey) as {
+      const existing = db.prepare(
+        'SELECT id, title, content, deleted_at, superseded_at FROM memories WHERE id = ? AND scope_key = ?;',
+      ).get(targetId, scopeKey) as {
         id: number;
         title: string;
         content: string;
         deleted_at: string | null;
+        superseded_at: string | null;
       } | undefined;
 
-      if (!existing || existing.deleted_at !== null) {
+      if (!existing) {
+        throw new Error(`target_not_found: Memory ${targetId} not found in scope ${scopeKey}`);
+      }
+      if (existing.superseded_at !== null) {
+        throw new Error(`target_superseded: Memory ${targetId} is deprecated/superseded and immutable`);
+      }
+      if (existing.deleted_at !== null) {
         throw new Error(`target_deleted: Memory ${targetId} is deleted and requires restore`);
       }
 
@@ -188,51 +216,99 @@ export function saveMemoryAtomic(
       }
       db.prepare('DELETE FROM chunks WHERE memory_id = ?;').run(targetId);
 
-      const updated = db.prepare(`
-        UPDATE memories
-        SET title = ?,
-            content = ?,
-            type = ?,
-            topic_key = ?,
-            content_version = content_version + 1,
-            deleted_at = NULL,
-            indexing_status = 'pending',
-            pending_reason = NULL,
-            session_id = ?,
-            invoking_parent_session_id = ?,
-            invocation_id = ?,
-            updated_at = datetime('now')
-        WHERE id = ? AND scope_key = ? AND deleted_at IS NULL
-        RETURNING *;
-      `).get(
-        input.title,
-        input.content,
-        input.type,
-        input.topicKey ?? null,
-        context.sessionId,
-        context.invokingParentSessionId ?? null,
-        context.invocationId ?? null,
-        targetId,
-        scopeKey,
-      ) as unknown as Memory | undefined;
+      const claimedRow = db.prepare(
+        'SELECT 1 AS claimed FROM workflow_archive_memories WHERE memory_id = ? LIMIT 1;',
+      ).get(targetId) as { claimed: number } | undefined;
 
-      if (!updated) {
-        throw new Error(`target_deleted: Memory ${targetId} is deleted and requires restore`);
+      if (claimedRow) {
+        // Archive-claimed active memory: mark superseded_at first to release partial unique topic_key,
+        // keep content/metadata strictly immutable, insert new active row, and link superseded_by.
+        db.prepare(`
+          UPDATE memories
+          SET superseded_at = datetime('now')
+          WHERE id = ? AND scope_key = ? AND deleted_at IS NULL AND superseded_at IS NULL;
+        `).run(targetId, scopeKey);
+
+        const created = db.prepare(`
+          INSERT INTO memories (
+            scope_key, title, content, type, topic_key, content_version,
+            deleted_at, superseded_at, superseded_by, indexing_status, pending_reason,
+            session_id, invoking_parent_session_id, invocation_id,
+            created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, 1, NULL, NULL, NULL, 'pending', NULL, ?, ?, ?, datetime('now'), datetime('now'))
+          RETURNING *;
+        `).get(
+          scopeKey,
+          input.title,
+          input.content,
+          input.type,
+          input.topicKey ?? null,
+          context.sessionId,
+          context.invokingParentSessionId ?? null,
+          context.invocationId ?? null,
+        ) as unknown as Memory;
+
+        db.prepare(`
+          INSERT INTO memory_fts (rowid, title, content)
+          VALUES (?, ?, ?);
+        `).run(created.id, created.title, created.content);
+
+        db.prepare(`
+          UPDATE memories
+          SET superseded_by = ?
+          WHERE id = ?;
+        `).run(created.id, targetId);
+
+        resultMemory = created;
+        supersededMemoryId = targetId;
+      } else {
+        const updated = db.prepare(`
+          UPDATE memories
+          SET title = ?,
+              content = ?,
+              type = ?,
+              topic_key = ?,
+              content_version = content_version + 1,
+              deleted_at = NULL,
+              indexing_status = 'pending',
+              pending_reason = NULL,
+              session_id = ?,
+              invoking_parent_session_id = ?,
+              invocation_id = ?,
+              updated_at = datetime('now')
+          WHERE id = ? AND scope_key = ? AND deleted_at IS NULL AND superseded_at IS NULL
+          RETURNING *;
+        `).get(
+          input.title,
+          input.content,
+          input.type,
+          input.topicKey ?? null,
+          context.sessionId,
+          context.invokingParentSessionId ?? null,
+          context.invocationId ?? null,
+          targetId,
+          scopeKey,
+        ) as unknown as Memory | undefined;
+
+        if (!updated) {
+          throw new Error(`target_deleted: Memory ${targetId} is deleted and requires restore`);
+        }
+
+        db.prepare(`
+          INSERT INTO memory_fts (rowid, title, content)
+          VALUES (?, ?, ?);
+        `).run(updated.id, updated.title, updated.content);
+
+        resultMemory = updated;
       }
-
-      db.prepare(`
-        INSERT INTO memory_fts (rowid, title, content)
-        VALUES (?, ?, ?);
-      `).run(updated.id, updated.title, updated.content);
-
-      resultMemory = updated;
     } else {
       const created = db.prepare(`
         INSERT INTO memories (
           scope_key, title, content, type, topic_key, content_version,
-          deleted_at, indexing_status, pending_reason, session_id, invoking_parent_session_id, invocation_id,
+          deleted_at, superseded_at, superseded_by, indexing_status, pending_reason,
+          session_id, invoking_parent_session_id, invocation_id,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, 1, NULL, 'pending', NULL, ?, ?, ?, datetime('now'), datetime('now'))
+        ) VALUES (?, ?, ?, ?, ?, 1, NULL, NULL, NULL, 'pending', NULL, ?, ?, ?, datetime('now'), datetime('now'))
         RETURNING *;
       `).get(
         scopeKey,
@@ -254,7 +330,7 @@ export function saveMemoryAtomic(
     }
 
     db.exec('COMMIT;');
-    return resultMemory;
+    return { memory: resultMemory, supersededMemoryId };
   } catch (error) {
     db.exec('ROLLBACK;');
     throw error;
@@ -267,6 +343,9 @@ export function softDeleteMemory(db: DatabaseSync, id: number, scopeKey: string)
     const existing = db.prepare('SELECT * FROM memories WHERE id = ? AND scope_key = ?;').get(id, scopeKey) as Memory | undefined;
     if (!existing) {
       throw new Error(`Memory ${id} not found in scope ${scopeKey}`);
+    }
+    if (existing.superseded_at !== null) {
+      throw new Error(`target_superseded: Memory ${id} is deprecated/superseded and cannot be soft-deleted`);
     }
     if (existing.deleted_at) {
       db.exec('COMMIT;');
@@ -308,6 +387,9 @@ export function restoreMemory(db: DatabaseSync, id: number, scopeKey: string): M
     if (!existing) {
       throw new Error(`Memory ${id} not found in scope ${scopeKey}`);
     }
+    if (existing.superseded_at !== null) {
+      throw new Error(`target_superseded: Memory ${id} is deprecated/superseded and cannot be restored`);
+    }
     if (!existing.deleted_at) {
       db.exec('COMMIT;');
       return existing;
@@ -346,6 +428,9 @@ export function publishValidatedChunks(
     const memory = db.prepare('SELECT * FROM memories WHERE id = ?;').get(memoryId) as Memory | undefined;
     if (!memory) {
       throw new Error(`Memory ${memoryId} not found`);
+    }
+    if (memory.superseded_at !== null) {
+      throw new Error(`target_superseded: Cannot publish vectors for superseded memory ${memoryId}`);
     }
     if (memory.deleted_at !== null) {
       throw new Error(`Cannot publish vectors for deleted memory ${memoryId}`);
@@ -417,8 +502,15 @@ export function markPendingReason(
 ): boolean {
   db.exec('BEGIN IMMEDIATE;');
   try {
-    const memory = db.prepare('SELECT id, content_version, deleted_at FROM memories WHERE id = ?;').get(memoryId) as { id: number; content_version: number; deleted_at: string | null } | undefined;
-    if (!memory || memory.deleted_at !== null || memory.content_version !== expectedVersion) {
+    const memory = db.prepare(
+      'SELECT id, content_version, deleted_at, superseded_at FROM memories WHERE id = ?;',
+    ).get(memoryId) as {
+      id: number;
+      content_version: number;
+      deleted_at: string | null;
+      superseded_at: string | null;
+    } | undefined;
+    if (!memory || memory.deleted_at !== null || memory.superseded_at !== null || memory.content_version !== expectedVersion) {
       db.exec('COMMIT;');
       return false;
     }

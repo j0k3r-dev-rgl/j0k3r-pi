@@ -36,7 +36,93 @@ function continuation(data: Data): string {
     : '\n\nMore available. Use a focused graph root.';
 }
 
+function isDeprecatedMemoryEnvelope(data: Data): boolean {
+  return data.domain === 'deprecated_memory';
+}
+
+function formatDeprecatedMemoryOutput(data: Data): string {
+  const showOwner = !!data.scope?.explicit_global || data.scope?.kind === 'global';
+  let text: string;
+
+  if (data.action === 'list' && Array.isArray(data.items)) {
+    text = [
+      `${data.items.length} deprecated memories on this page.`,
+      ...data.items.map((item: Data) => {
+        const meta = [
+          item.type,
+          item.topic_key ? `topic:${inline(item.topic_key)}` : '',
+          item.archive_id != null ? `archive:#${item.archive_id}` : '',
+        ].filter(Boolean).join(', ');
+        const supTarget = item.superseded_by != null ? ` -> [${item.superseded_by}]` : '';
+        return [
+          `[${item.id}] ${inline(item.title)} (${meta})${showOwner ? ` (${owner(item)})` : ''}`,
+          `Superseded: ${item.superseded_at}${supTarget}`,
+        ].join('\n');
+      }),
+    ].join('\n\n');
+  } else if (data.action === 'search' && Array.isArray(data.results)) {
+    text = [
+      `${data.results.length} deprecated memory matches on this page.`,
+      ...data.results.map((item: Data) => {
+        const meta = [
+          item.type,
+          item.topic_key ? `topic:${inline(item.topic_key)}` : '',
+          item.archive_id != null ? `archive:#${item.archive_id}` : '',
+        ].filter(Boolean).join(', ');
+        const supTarget = item.superseded_by != null ? ` -> [${item.superseded_by}]` : '';
+        return [
+          `[${item.id}] ${inline(item.title)} (${meta})${showOwner ? ` (${owner(item)})` : ''}`,
+          `Superseded: ${item.superseded_at}${supTarget}`,
+          item.excerpt && item.excerpt !== item.title ? item.excerpt : '',
+        ].filter(Boolean).join('\n');
+      }),
+    ].join('\n\n');
+  } else if (data.action === 'get' && data.field) {
+    const paged = data.has_more || data.offset > 0 || data.title_abbreviated;
+    const progress = `${data.page_bytes} of ${data.total_field_bytes} bytes`;
+    const meta = [
+      data.type,
+      data.topic_key ? `topic:${inline(data.topic_key)}` : '',
+    ].filter(Boolean).join(', ');
+    const supLine = [
+      `Superseded: ${data.superseded_at}${data.superseded_by != null ? ` -> [${data.superseded_by}]` : ''}`,
+      data.supersedes_id != null ? `Supersedes: [${data.supersedes_id}]` : '',
+      data.archive_id != null ? `Archive: [${data.archive_id}]` : '',
+    ].filter(Boolean).join(' | ');
+
+    text = data.field === 'title'
+      ? `Deprecated [${data.id}] Title page (${progress})\n${supLine}\n\n${data.title}`
+      : `Deprecated [${data.id}] ${data.title}${meta ? ` (${meta})` : ''}${paged ? ` (content page; ${progress})` : ''}\n${supLine}\n\n${data.content}`;
+  } else if (data.action === 'chain' && Array.isArray(data.chain)) {
+    const total = data.total_versions ?? data.chain.length;
+    text = [
+      `Deprecation chain for [${data.anchor_id}] (${total} version(s), ${data.chain.length} on this page).`,
+      ...data.chain.map((entry: Data) => {
+        const meta = [
+          entry.type,
+          entry.topic_key ? `topic:${inline(entry.topic_key)}` : '',
+          entry.archive_id != null ? `archive:#${entry.archive_id}` : '',
+        ].filter(Boolean).join(', ');
+        const supLine = entry.superseded_at
+          ? `Superseded: ${entry.superseded_at}${entry.superseded_by != null ? ` -> [${entry.superseded_by}]` : ''}`
+          : '';
+        return [
+          `v${entry.version} [${entry.id}] (${entry.status}) ${inline(entry.title)} (${meta})`,
+          supLine,
+        ].filter(Boolean).join('\n');
+      }),
+    ].join('\n\n');
+  } else {
+    return JSON.stringify(data);
+  }
+
+  if (data.notice) text += `\nNotice: ${data.notice}`;
+  if (data.warnings?.length) text += `\nWarning: ${data.warnings.join('; ')}`;
+  return text + continuation(data);
+}
+
 function isWorkflowArchiveEnvelope(data: Data): boolean {
+  if (data.domain === 'deprecated_memory') return false;
   if (data.domain === 'workflow_archive') return true;
   if (data.archive_id !== undefined || data.artifacts_markdown !== undefined) return true;
   if (data.action === 'save' && data.workflow_type !== undefined) return true;
@@ -136,6 +222,9 @@ function formatWorkflowArchiveOutput(data: Data): string {
 }
 
 export function formatMemoryOutput(data: Data): string {
+  if (isDeprecatedMemoryEnvelope(data)) {
+    return formatDeprecatedMemoryOutput(data);
+  }
   if (isWorkflowArchiveEnvelope(data)) {
     return formatWorkflowArchiveOutput(data);
   }
@@ -143,6 +232,7 @@ export function formatMemoryOutput(data: Data): string {
   if (data.action === 'save') {
     text = `Memory [${data.id}] saved${data.indexed ? ' and indexed.' : '; indexing pending. Do not save again to retry indexing.'}`;
     if (data.topic_key) text += `\nTopic key: ${data.topic_key}`;
+    if (data.superseded_memory_id != null) text += `\nSuperseded: [${data.superseded_memory_id}]`;
   } else if (data.action === 'reindex') {
     text = `Reindex: ${data.processed} processed, ${data.succeeded} indexed, ${data.failed} failed, ${data.stale} stale, ${data.remaining} remaining.`;
   } else if (data.action === 'delete' || data.action === 'restore') {

@@ -116,6 +116,7 @@ export function computeSearchDatasetFingerprint(
       FROM memories m
       LEFT JOIN chunks c ON c.memory_id = m.id AND c.content_version = m.content_version
       LEFT JOIN memory_vectors v ON v.rowid = c.id
+      WHERE m.superseded_at IS NULL
       ORDER BY m.id ASC, c.chunk_index ASC, c.id ASC;
     `
     : `
@@ -142,6 +143,7 @@ export function computeSearchDatasetFingerprint(
       LEFT JOIN chunks c ON c.memory_id = m.id AND c.content_version = m.content_version
       LEFT JOIN memory_vectors v ON v.rowid = c.id
       WHERE m.scope_key = ?
+        AND m.superseded_at IS NULL
       ORDER BY m.id ASC, c.chunk_index ASC, c.id ASC;
     `;
 

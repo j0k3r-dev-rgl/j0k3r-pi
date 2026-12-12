@@ -27,7 +27,7 @@ export function initSchema(db: DatabaseSync): void {
     let priorVersion: number | null = null;
     if (row && typeof row.version === 'number') {
       priorVersion = row.version;
-      if (row.version === 1 || row.version === 2 || row.version === 3) {
+      if (row.version === 1 || row.version === 2 || row.version === 3 || row.version === 4) {
         db.prepare(`
           UPDATE schema_meta SET version = ?, updated_at = datetime('now');
         `).run(SCHEMA_VERSION);
@@ -46,6 +46,7 @@ export function initSchema(db: DatabaseSync): void {
         scope_key TEXT NOT NULL,
         kind TEXT NOT NULL CHECK (kind IN ('normal', 'child')),
         status TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+        parent_session_id TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         closed_at TEXT
@@ -60,6 +61,8 @@ export function initSchema(db: DatabaseSync): void {
         topic_key TEXT,
         content_version INTEGER NOT NULL DEFAULT 1,
         deleted_at TEXT,
+        superseded_at TEXT,
+        superseded_by INTEGER REFERENCES memories(id),
         indexing_status TEXT NOT NULL DEFAULT 'pending' CHECK (indexing_status IN ('pending', 'indexed', 'failed')),
         pending_reason TEXT,
         session_id TEXT NOT NULL,
@@ -70,7 +73,6 @@ export function initSchema(db: DatabaseSync): void {
         FOREIGN KEY (session_id) REFERENCES sessions(id)
       );
 
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_memories_scope_topic ON memories(scope_key, topic_key);
       CREATE INDEX IF NOT EXISTS idx_memories_scope_status ON memories(scope_key, deleted_at, indexing_status);
 
       CREATE TABLE IF NOT EXISTS chunks (
@@ -246,6 +248,47 @@ export function initSchema(db: DatabaseSync): void {
 
       CREATE INDEX IF NOT EXISTS idx_workflow_archive_prompts_archive
         ON workflow_archive_prompts(archive_id);
+
+      CREATE TABLE IF NOT EXISTS workflow_archive_memories (
+        memory_id INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+        archive_id INTEGER NOT NULL REFERENCES workflow_archives(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_workflow_archive_memories_archive
+        ON workflow_archive_memories(archive_id);
+    `);
+
+    // Additive v5 column migrations (MUST precede indexes referencing new columns)
+    const sessionColumns = db.prepare('PRAGMA table_info(sessions);').all() as Array<{ name: string }>;
+    if (!sessionColumns.some((col) => col.name === 'parent_session_id')) {
+      db.exec('ALTER TABLE sessions ADD COLUMN parent_session_id TEXT;');
+    }
+
+    const memoryColumns = db.prepare('PRAGMA table_info(memories);').all() as Array<{ name: string }>;
+    if (!memoryColumns.some((col) => col.name === 'superseded_at')) {
+      db.exec('ALTER TABLE memories ADD COLUMN superseded_at TEXT;');
+    }
+    if (!memoryColumns.some((col) => col.name === 'superseded_by')) {
+      db.exec('ALTER TABLE memories ADD COLUMN superseded_by INTEGER REFERENCES memories(id);');
+    }
+
+    const existingTopicIndex = db.prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_memories_scope_topic';",
+    ).get() as { sql?: string | null } | undefined;
+    const needsPartialTopicIndexRebuild =
+      (priorVersion !== null && priorVersion < 5) ||
+      (existingTopicIndex?.sql != null && !/WHERE\s+superseded_at\s+IS\s+NULL/i.test(existingTopicIndex.sql));
+    if (needsPartialTopicIndexRebuild) {
+      db.exec('DROP INDEX IF EXISTS idx_memories_scope_topic;');
+    }
+
+    db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_memories_scope_topic
+        ON memories(scope_key, topic_key) WHERE superseded_at IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_memories_scope_superseded
+        ON memories(scope_key, superseded_at);
+      CREATE INDEX IF NOT EXISTS idx_memories_superseded_by
+        ON memories(superseded_by);
     `);
 
     if (priorVersion !== null && priorVersion < 4) {
@@ -271,6 +314,34 @@ export function initSchema(db: DatabaseSync): void {
         for (const item of parsed) {
           if (typeof item === 'number' && Number.isSafeInteger(item) && item > 0) {
             insertClaim.run(item, archive.id, item);
+          }
+        }
+      }
+    }
+
+    if (priorVersion !== null && priorVersion < 5) {
+      const existingArchives = db.prepare(
+        'SELECT id, linked_memory_ids_json FROM workflow_archives ORDER BY id ASC;',
+      ).all() as Array<{ id: number; linked_memory_ids_json: string }>;
+
+      const insertMemoryClaim = db.prepare(`
+        INSERT OR IGNORE INTO workflow_archive_memories (memory_id, archive_id)
+        SELECT ?, ? WHERE EXISTS (SELECT 1 FROM memories WHERE id = ?);
+      `);
+
+      for (const archive of existingArchives) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(archive.linked_memory_ids_json);
+        } catch {
+          continue;
+        }
+        if (!Array.isArray(parsed)) {
+          continue;
+        }
+        for (const item of parsed) {
+          if (typeof item === 'number' && Number.isSafeInteger(item) && item > 0) {
+            insertMemoryClaim.run(item, archive.id, item);
           }
         }
       }

@@ -77,6 +77,9 @@ export function readMemoryDetail(
     if (!isGlobal && row.scope_key !== expectedScopeKey) {
       throw new Error(`target_not_found: Memory ${options.id} not found in scope ${options.sessionScope.kind}`);
     }
+    if (row.superseded_at !== null) {
+      throw new Error(`target_superseded: Memory ${options.id} is deprecated/superseded and cannot be read with memory_get; use memory_deprecated instead`);
+    }
     mem = row;
   });
 

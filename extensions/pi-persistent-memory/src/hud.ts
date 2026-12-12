@@ -14,12 +14,17 @@ export function readHudMemories(dbPath: string, ctx: any) {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     db.exec('PRAGMA query_only = ON; PRAGMA busy_timeout = 100;');
-    const total = Number((db.prepare('SELECT COUNT(*) AS n FROM memories WHERE scope_key = ? AND deleted_at IS NULL').get(scopeKey) as any).n);
-    const counts = db.prepare('SELECT indexing_status AS status, COUNT(*) AS n FROM memories WHERE scope_key = ? AND deleted_at IS NULL GROUP BY indexing_status').all(scopeKey) as { status: string; n: number }[];
+    const cols = db.prepare('PRAGMA table_info(memories);').all() as Array<{ name: string }>;
+    const hasSuperseded = cols.some((col) => col.name === 'superseded_at');
+    const activeFilter = hasSuperseded
+      ? 'scope_key = ? AND deleted_at IS NULL AND superseded_at IS NULL'
+      : 'scope_key = ? AND deleted_at IS NULL';
+    const total = Number((db.prepare(`SELECT COUNT(*) AS n FROM memories WHERE ${activeFilter}`).get(scopeKey) as any).n);
+    const counts = db.prepare(`SELECT indexing_status AS status, COUNT(*) AS n FROM memories WHERE ${activeFilter} GROUP BY indexing_status`).all(scopeKey) as { status: string; n: number }[];
     const count = (status: string) => counts.find(row => row.status === status)?.n ?? 0;
     header[1] = `Memorias: ${total}`;
     header[2] = `Indexadas: ${count('indexed')} · Pendientes: ${count('pending')} · Con error: ${count('failed')}`;
-    const rows = db.prepare('SELECT id, title FROM memories WHERE scope_key = ? AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC').all(scopeKey);
+    const rows = db.prepare(`SELECT id, title FROM memories WHERE ${activeFilter} ORDER BY updated_at DESC, id DESC`).all(scopeKey);
     return {
       lines: rows.length ? rows.map((row: any) => `#${row.id} · ${String(row.title).replace(/[\r\n\t]+/g, ' ')}`) : ['Sin memorias del proyecto'],
       total, header,

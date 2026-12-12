@@ -200,14 +200,18 @@ export function saveEntity(
 
     // If type is memory, verify memory exists, is active, and matches scope
     if (input.type === 'memory') {
-      const memRow = db.prepare('SELECT id, scope_key, deleted_at FROM memories WHERE id = ?;').get(input.memoryId as number) as {
+      const memRow = db.prepare('SELECT id, scope_key, deleted_at, superseded_at FROM memories WHERE id = ?;').get(input.memoryId as number) as {
         id: number;
         scope_key: string;
         deleted_at: string | null;
+        superseded_at: string | null;
       } | undefined;
 
       if (!memRow) {
         throw new Error(`target_not_found: Referenced memory ${input.memoryId} does not exist`);
+      }
+      if (memRow.superseded_at !== null) {
+        throw new Error(`target_superseded: Referenced memory ${input.memoryId} is deprecated/superseded`);
       }
       if (memRow.deleted_at !== null) {
         throw new Error(`target_deleted: Referenced memory ${input.memoryId} is soft-deleted`);
@@ -479,17 +483,18 @@ export function getEntity(
     }
   }
 
-  // Soft-deleted memory check
+  // Soft-deleted / superseded memory check
   let memorySummary: { title: string; excerpt: string } | undefined;
   if (row.type === 'memory' && row.memory_id) {
-    const mem = db.prepare('SELECT id, title, content, deleted_at FROM memories WHERE id = ?;').get(row.memory_id) as {
+    const mem = db.prepare('SELECT id, title, content, deleted_at, superseded_at FROM memories WHERE id = ?;').get(row.memory_id) as {
       id: number;
       title: string;
       content: string;
       deleted_at: string | null;
+      superseded_at: string | null;
     } | undefined;
 
-    if (!mem || mem.deleted_at !== null) {
+    if (!mem || mem.deleted_at !== null || mem.superseded_at !== null) {
       return null; // Hidden in ordinary graph reads
     }
 
@@ -595,7 +600,7 @@ function computeEntityDatasetFingerprint(
     SELECT e.id, e.updated_at
     FROM entities e
     LEFT JOIN memories m ON m.id = e.memory_id AND e.type = 'memory'
-    WHERE (e.type != 'memory' OR (m.id IS NOT NULL AND m.deleted_at IS NULL))
+    WHERE (e.type != 'memory' OR (m.id IS NOT NULL AND m.deleted_at IS NULL AND m.superseded_at IS NULL))
   `;
 
   const params: any[] = [];
@@ -658,7 +663,7 @@ export function listEntities(
     SELECT e.*, m.title AS mem_title, m.content AS mem_content
     FROM entities e
     LEFT JOIN memories m ON m.id = e.memory_id AND e.type = 'memory'
-    WHERE (e.type != 'memory' OR (m.id IS NOT NULL AND m.deleted_at IS NULL))
+    WHERE (e.type != 'memory' OR (m.id IS NOT NULL AND m.deleted_at IS NULL AND m.superseded_at IS NULL))
   `;
 
   const params: any[] = [];
@@ -847,15 +852,27 @@ export function saveRelation(
 
     // Active memory check
     if (source.type === 'memory' && source.memory_id) {
-      const mem = db.prepare('SELECT deleted_at FROM memories WHERE id = ?;').get(source.memory_id) as { deleted_at: string | null } | undefined;
+      const mem = db.prepare('SELECT deleted_at, superseded_at FROM memories WHERE id = ?;').get(source.memory_id) as {
+        deleted_at: string | null;
+        superseded_at: string | null;
+      } | undefined;
       if (!mem || mem.deleted_at !== null) {
         throw new Error(`target_deleted: Source memory entity '${source.id}' references a deleted memory`);
       }
+      if (mem.superseded_at !== null) {
+        throw new Error(`target_superseded: Source memory entity '${source.id}' references a deprecated/superseded memory`);
+      }
     }
     if (target.type === 'memory' && target.memory_id) {
-      const mem = db.prepare('SELECT deleted_at FROM memories WHERE id = ?;').get(target.memory_id) as { deleted_at: string | null } | undefined;
+      const mem = db.prepare('SELECT deleted_at, superseded_at FROM memories WHERE id = ?;').get(target.memory_id) as {
+        deleted_at: string | null;
+        superseded_at: string | null;
+      } | undefined;
       if (!mem || mem.deleted_at !== null) {
         throw new Error(`target_deleted: Target memory entity '${target.id}' references a deleted memory`);
+      }
+      if (mem.superseded_at !== null) {
+        throw new Error(`target_superseded: Target memory entity '${target.id}' references a deprecated/superseded memory`);
       }
     }
 
@@ -1029,14 +1046,18 @@ export function saveAssociation(
     checkCancellation(options);
 
     // Verify memory exists, is active, and matches scope
-    const mem = db.prepare('SELECT id, scope_key, deleted_at FROM memories WHERE id = ?;').get(input.memoryId) as {
+    const mem = db.prepare('SELECT id, scope_key, deleted_at, superseded_at FROM memories WHERE id = ?;').get(input.memoryId) as {
       id: number;
       scope_key: string;
       deleted_at: string | null;
+      superseded_at: string | null;
     } | undefined;
 
     if (!mem) {
       throw new Error(`not_found: Memory ${input.memoryId} not found`);
+    }
+    if (mem.superseded_at !== null) {
+      throw new Error(`target_superseded: Memory ${input.memoryId} is deprecated/superseded`);
     }
     if (mem.deleted_at !== null) {
       throw new Error(`target_deleted: Memory ${input.memoryId} is soft-deleted`);
@@ -1194,16 +1215,20 @@ export function traverseGraph(
     }
   }
 
-  // Root soft-delete check
+  // Root soft-delete / superseded check
   let rootMemorySummary: { title: string; excerpt: string } | undefined;
   if (rootRow.type === 'memory' && rootRow.memory_id) {
-    const mem = db.prepare('SELECT title, content, deleted_at FROM memories WHERE id = ?;').get(rootRow.memory_id) as {
+    const mem = db.prepare('SELECT title, content, deleted_at, superseded_at FROM memories WHERE id = ?;').get(rootRow.memory_id) as {
       title: string;
       content: string;
       deleted_at: string | null;
+      superseded_at: string | null;
     } | undefined;
     if (!mem || mem.deleted_at !== null) {
       throw new Error(`not_found: Root memory entity '${rootRow.id}' references a deleted memory`);
+    }
+    if (mem.superseded_at !== null) {
+      throw new Error(`not_found: Root memory entity '${rootRow.id}' references a superseded memory`);
     }
     const { text: safeTitle } = truncateCodePoints(mem.title, 80);
     const contentSource = mem.content.trim().length > 0 ? mem.content : mem.title;
@@ -1254,8 +1279,8 @@ export function traverseGraph(
           AND r.id > ?
           AND (s.scope_key = ? OR (s.scope_key = '["global"]' AND s.type IN ('technology', 'concept')))
           AND (t.scope_key = ? OR (t.scope_key = '["global"]' AND t.type IN ('technology', 'concept')))
-          AND (s.type != 'memory' OR (sm.id IS NOT NULL AND sm.deleted_at IS NULL))
-          AND (t.type != 'memory' OR (tm.id IS NOT NULL AND tm.deleted_at IS NULL))
+          AND (s.type != 'memory' OR (sm.id IS NOT NULL AND sm.deleted_at IS NULL AND sm.superseded_at IS NULL))
+          AND (t.type != 'memory' OR (tm.id IS NOT NULL AND tm.deleted_at IS NULL AND tm.superseded_at IS NULL))
         ORDER BY r.id ASC
         LIMIT ?;
       `;
@@ -1272,8 +1297,8 @@ export function traverseGraph(
           AND r.id > ?
           AND s.scope_key = '["global"]'
           AND t.scope_key = '["global"]'
-          AND (s.type != 'memory' OR (sm.id IS NOT NULL AND sm.deleted_at IS NULL))
-          AND (t.type != 'memory' OR (tm.id IS NOT NULL AND tm.deleted_at IS NULL))
+          AND (s.type != 'memory' OR (sm.id IS NOT NULL AND sm.deleted_at IS NULL AND sm.superseded_at IS NULL))
+          AND (t.type != 'memory' OR (tm.id IS NOT NULL AND tm.deleted_at IS NULL AND tm.superseded_at IS NULL))
         ORDER BY r.id ASC
         LIMIT ?;
       `;
@@ -1288,8 +1313,8 @@ export function traverseGraph(
       LEFT JOIN memories tm ON tm.id = t.memory_id AND t.type = 'memory'
       WHERE (r.source_entity_id = ? OR r.target_entity_id = ?)
         AND r.id > ?
-        AND (s.type != 'memory' OR (sm.id IS NOT NULL AND sm.deleted_at IS NULL))
-        AND (t.type != 'memory' OR (tm.id IS NOT NULL AND tm.deleted_at IS NULL))
+        AND (s.type != 'memory' OR (sm.id IS NOT NULL AND sm.deleted_at IS NULL AND sm.superseded_at IS NULL))
+        AND (t.type != 'memory' OR (tm.id IS NOT NULL AND tm.deleted_at IS NULL AND tm.superseded_at IS NULL))
       ORDER BY r.id ASC
       LIMIT ?;
     `;
@@ -1302,6 +1327,7 @@ export function traverseGraph(
     JOIN memories m ON m.id = l.memory_id
     WHERE l.entity_id = ?
       AND m.deleted_at IS NULL
+      AND m.superseded_at IS NULL
       AND (? = 1 OR l.scope_key = ?)
     ORDER BY l.id ASC;
   `);
@@ -1507,12 +1533,13 @@ export function traverseGraph(
 
         let nMemSummary: { title: string; excerpt: string } | undefined;
         if (nRow.type === 'memory' && nRow.memory_id) {
-          const m = db.prepare('SELECT title, content, deleted_at FROM memories WHERE id = ?;').get(nRow.memory_id) as {
+          const m = db.prepare('SELECT title, content, deleted_at, superseded_at FROM memories WHERE id = ?;').get(nRow.memory_id) as {
             title: string;
             content: string;
             deleted_at: string | null;
+            superseded_at: string | null;
           } | undefined;
-          if (!m || m.deleted_at !== null) {
+          if (!m || m.deleted_at !== null || m.superseded_at !== null) {
             continue;
           }
           nMemSummary = {

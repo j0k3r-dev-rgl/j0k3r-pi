@@ -65,7 +65,13 @@ export class InvocationLease implements InvocationLeaseV1 {
 
         withDatabase(this.dbPath, (db) => {
           initSchema(db);
-          activateSession(db, this.identity.childSessionId, scopeKey, 'child');
+          activateSession(
+            db,
+            this.identity.childSessionId,
+            scopeKey,
+            'child',
+            this.identity.invokingParentSessionId ?? null,
+          );
         });
 
         this.state = 'active';

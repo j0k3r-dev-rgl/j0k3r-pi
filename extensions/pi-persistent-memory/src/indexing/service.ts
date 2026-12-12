@@ -31,6 +31,7 @@ export interface SaveMemoryOptions {
 
 export interface SaveMemoryResult {
   memory: Memory;
+  supersededMemoryId: number | null;
   committed: boolean;
   indexed: boolean;
   stale?: boolean;
@@ -99,13 +100,13 @@ function computeDatasetFingerprint(
     ? db.prepare(`
         SELECT id, content_version, indexing_status, deleted_at
         FROM memories
-        WHERE scope_key = ? AND id <= ?
+        WHERE scope_key = ? AND superseded_at IS NULL AND id <= ?
         ORDER BY id ASC;
       `).all(scopeKey, highWaterId) as Array<{ id: number; content_version: number; indexing_status: string; deleted_at: string | null }>
     : db.prepare(`
         SELECT id, content_version, indexing_status, deleted_at
         FROM memories
-        WHERE id <= ?
+        WHERE superseded_at IS NULL AND id <= ?
         ORDER BY id ASC;
       `).all(highWaterId) as Array<{ id: number; content_version: number; indexing_status: string; deleted_at: string | null }>;
 
@@ -126,22 +127,26 @@ export async function saveAndIndexMemory(
   }
 
   // Phase 1: Atomic target prevalidation and mutation in ONE BEGIN IMMEDIATE transaction
-  let committedMemory: Memory;
+  let committedMemory!: Memory;
+  let supersededMemoryId: number | null = null;
 
   withDatabase(dbPath, (db) => {
     options?.assertActive?.();
-    committedMemory = saveMemoryAtomic(db, scopeKey, input, context);
+    const saved = saveMemoryAtomic(db, scopeKey, input, context);
+    committedMemory = saved.memory;
+    supersededMemoryId = saved.supersededMemoryId;
   });
 
   // DB connection is closed. Passage mapping is title + '\n' + content
-  const capturedId = committedMemory!.id;
-  const capturedVersion = committedMemory!.content_version;
-  const passageText = `${committedMemory!.title}\n${committedMemory!.content}`;
+  const capturedId = committedMemory.id;
+  const capturedVersion = committedMemory.content_version;
+  const passageText = `${committedMemory.title}\n${committedMemory.content}`;
 
   options?.assertActive?.();
   if (options?.signal?.aborted) {
     return {
-      memory: committedMemory!,
+      memory: committedMemory,
+      supersededMemoryId,
       committed: true,
       indexed: false,
       error: { category: 'cancelled', code: 'caller_cancelled', message: 'Operation cancelled by caller' },
@@ -156,7 +161,8 @@ export async function saveAndIndexMemory(
   } catch (err: any) {
     if (err.category === 'cancelled' || options?.signal?.aborted) {
       return {
-        memory: committedMemory!,
+        memory: committedMemory,
+        supersededMemoryId,
         committed: true,
         indexed: false,
         error: { category: 'cancelled', code: err.code ?? 'caller_cancelled', message: 'Operation cancelled by caller' },
@@ -172,7 +178,8 @@ export async function saveAndIndexMemory(
     } catch { }
 
     return {
-      memory: committedMemory!,
+      memory: committedMemory,
+      supersededMemoryId,
       committed: true,
       indexed: false,
       error: { category: err.category ?? 'error', code: err.code ?? 'unknown', message: err.message },
@@ -183,7 +190,8 @@ export async function saveAndIndexMemory(
   options?.assertActive?.();
   if (options?.signal?.aborted) {
     return {
-      memory: committedMemory!,
+      memory: committedMemory,
+      supersededMemoryId,
       committed: true,
       indexed: false,
       error: { category: 'cancelled', code: 'caller_cancelled', message: 'Operation cancelled by caller' },
@@ -195,14 +203,23 @@ export async function saveAndIndexMemory(
 
   withDatabase(dbPath, (db) => {
     options?.assertActive?.();
-    const current = db.prepare('SELECT id, scope_key, content_version, deleted_at FROM memories WHERE id = ?;').get(capturedId) as {
+    const current = db.prepare(
+      'SELECT id, scope_key, content_version, deleted_at, superseded_at FROM memories WHERE id = ?;',
+    ).get(capturedId) as {
       id: number;
       scope_key: string;
       content_version: number;
       deleted_at: string | null;
+      superseded_at: string | null;
     } | undefined;
 
-    if (!current || current.scope_key !== scopeKey || current.deleted_at !== null || current.content_version !== capturedVersion) {
+    if (
+      !current ||
+      current.scope_key !== scopeKey ||
+      current.deleted_at !== null ||
+      current.superseded_at !== null ||
+      current.content_version !== capturedVersion
+    ) {
       stale = true;
       return;
     }
@@ -231,7 +248,8 @@ export async function saveAndIndexMemory(
   });
 
   return {
-    memory: committedMemory!,
+    memory: committedMemory,
+    supersededMemoryId,
     committed: true,
     indexed: published,
     stale,
@@ -262,6 +280,9 @@ export async function reindexMemories(
       if (!row || row.scope_key !== request.scopeKey) {
         throw new Error(`target_not_found: Memory ${request.id} not found in scope ${request.scopeKey}`);
       }
+      if (row.superseded_at !== null) {
+        throw new Error(`target_superseded: Memory ${request.id} is deprecated/superseded and cannot be reindexed`);
+      }
       if (row.deleted_at !== null) {
         throw new Error(`target_deleted: Memory ${request.id} is deleted and requires restore`);
       }
@@ -280,14 +301,23 @@ export async function reindexMemories(
       let isStale = false;
       withDatabase(dbPath, (db) => {
         options?.assertActive?.();
-        const current = db.prepare('SELECT id, scope_key, content_version, deleted_at FROM memories WHERE id = ?;').get(mem.id) as {
+        const current = db.prepare(
+          'SELECT id, scope_key, content_version, deleted_at, superseded_at FROM memories WHERE id = ?;',
+        ).get(mem.id) as {
           id: number;
           scope_key: string;
           content_version: number;
           deleted_at: string | null;
+          superseded_at: string | null;
         } | undefined;
 
-        if (!current || current.scope_key !== request.scopeKey || current.deleted_at !== null || current.content_version !== mem.content_version) {
+        if (
+          !current ||
+          current.scope_key !== request.scopeKey ||
+          current.deleted_at !== null ||
+          current.superseded_at !== null ||
+          current.content_version !== mem.content_version
+        ) {
           isStale = true;
           return;
         }
@@ -379,8 +409,8 @@ export async function reindexMemories(
       lastProcessedId = decoded.last_id;
     } else {
       const maxRow = (scopeType === 'scope'
-        ? db.prepare('SELECT MAX(id) as max_id FROM memories WHERE scope_key = ?;').get(scopeKey)
-        : db.prepare('SELECT MAX(id) as max_id FROM memories;').get()) as { max_id?: number } | undefined;
+        ? db.prepare('SELECT MAX(id) as max_id FROM memories WHERE scope_key = ? AND superseded_at IS NULL;').get(scopeKey)
+        : db.prepare('SELECT MAX(id) as max_id FROM memories WHERE superseded_at IS NULL;').get()) as { max_id?: number } | undefined;
 
       highWaterId = maxRow?.max_id ?? 0;
       lastProcessedId = 0;
@@ -391,6 +421,7 @@ export async function reindexMemories(
           SELECT * FROM memories
           WHERE scope_key = ?
             AND deleted_at IS NULL
+            AND superseded_at IS NULL
             AND indexing_status IN ('pending', 'failed')
             AND id > ?
             AND id <= ?
@@ -400,6 +431,7 @@ export async function reindexMemories(
       : db.prepare(`
           SELECT * FROM memories
           WHERE deleted_at IS NULL
+            AND superseded_at IS NULL
             AND indexing_status IN ('pending', 'failed')
             AND id > ?
             AND id <= ?
@@ -427,14 +459,23 @@ export async function reindexMemories(
       let isStale = false;
       withDatabase(dbPath, (db) => {
         options?.assertActive?.();
-        const current = db.prepare('SELECT id, scope_key, content_version, deleted_at FROM memories WHERE id = ?;').get(mem.id) as {
+        const current = db.prepare(
+          'SELECT id, scope_key, content_version, deleted_at, superseded_at FROM memories WHERE id = ?;',
+        ).get(mem.id) as {
           id: number;
           scope_key: string;
           content_version: number;
           deleted_at: string | null;
+          superseded_at: string | null;
         } | undefined;
 
-        if (!current || current.scope_key !== mem.scope_key || current.deleted_at !== null || current.content_version !== mem.content_version) {
+        if (
+          !current ||
+          current.scope_key !== mem.scope_key ||
+          current.deleted_at !== null ||
+          current.superseded_at !== null ||
+          current.content_version !== mem.content_version
+        ) {
           isStale = true;
           return;
         }
@@ -503,11 +544,11 @@ export async function reindexMemories(
     const countRow = (scopeType === 'scope'
       ? db.prepare(`
           SELECT count(*) as cnt FROM memories
-          WHERE scope_key = ? AND deleted_at IS NULL AND indexing_status IN ('pending', 'failed');
+          WHERE scope_key = ? AND deleted_at IS NULL AND superseded_at IS NULL AND indexing_status IN ('pending', 'failed');
         `).get(scopeKey)
       : db.prepare(`
           SELECT count(*) as cnt FROM memories
-          WHERE deleted_at IS NULL AND indexing_status IN ('pending', 'failed');
+          WHERE deleted_at IS NULL AND superseded_at IS NULL AND indexing_status IN ('pending', 'failed');
         `).get()) as { cnt?: number } | undefined;
     remainingTotal = countRow?.cnt ?? 0;
 
@@ -515,11 +556,11 @@ export async function reindexMemories(
     const fwdRow = (scopeType === 'scope'
       ? db.prepare(`
           SELECT count(*) as cnt FROM memories
-          WHERE scope_key = ? AND deleted_at IS NULL AND indexing_status IN ('pending', 'failed') AND id > ? AND id <= ?;
+          WHERE scope_key = ? AND deleted_at IS NULL AND superseded_at IS NULL AND indexing_status IN ('pending', 'failed') AND id > ? AND id <= ?;
         `).get(scopeKey, lastExaminedId, highWaterId)
       : db.prepare(`
           SELECT count(*) as cnt FROM memories
-          WHERE deleted_at IS NULL AND indexing_status IN ('pending', 'failed') AND id > ? AND id <= ?;
+          WHERE deleted_at IS NULL AND superseded_at IS NULL AND indexing_status IN ('pending', 'failed') AND id > ? AND id <= ?;
         `).get(lastExaminedId, highWaterId)) as { cnt?: number } | undefined;
     unexaminedEligibleCount = fwdRow?.cnt ?? 0;
 

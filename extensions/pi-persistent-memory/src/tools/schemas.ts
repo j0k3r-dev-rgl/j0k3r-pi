@@ -142,11 +142,11 @@ export const ArchiveSchema = Type.Object(
     })),
     prompt_scope: Type.Optional(Type.String({
       enum: ['session', 'window'],
-      description: 'Optional prompt-claim scope for action=save: session (default, claims unclaimed prompts for the current session or session_ids) or window (historical fallback claiming unclaimed prompts in [started_at, finished_at])',
+      description: 'Optional claim scope for action=save governing both prompts and memories: session (default, claims unclaimed prompts and session+child-session memories for the current session or session_ids) or window (historical fallback claiming unclaimed prompts and memories in [started_at, finished_at])',
     })),
     session_ids: Type.Optional(Type.Array(Type.String(), {
       minItems: 1,
-      description: 'Optional unique non-empty session IDs for action=save in session prompt_scope to claim unclaimed project prompts across multiple sessions; forbidden when prompt_scope=window',
+      description: 'Optional unique non-empty session IDs for action=save in session prompt_scope to claim unclaimed project prompts and session+descendant memories across multiple sessions; forbidden when prompt_scope=window',
     })),
     query: Type.Optional(Type.String({
       description: 'Non-empty English query required for action=search across archive summary vectors and full-Markdown FTS5 index',
@@ -169,6 +169,37 @@ export const ArchiveSchema = Type.Object(
     })),
     global: Type.Optional(Type.Boolean({
       description: 'Expand search, list, get, or bulk reindex reads across projects and global scope; forbidden as true on action=save',
+    })),
+  },
+  { additionalProperties: false },
+);
+
+export const DeprecatedSchema = Type.Object(
+  {
+    action: Type.String({
+      enum: ['search', 'list', 'get', 'chain'],
+      description: 'Deprecated memory action: search queries deprecated text lexically; list browses reverse-chronologically; get paginates one deprecated record; chain traces full v1->vN replacement lineage',
+    }),
+    query: Type.Optional(Type.String({
+      description: 'Non-empty English lexical search query required for action=search across deprecated memory title, content, and topic_key',
+    })),
+    id: Type.Optional(Type.Integer({
+      minimum: 1,
+      description: 'Positive integer memory ID required for action=get (deprecated record) or mutually exclusive with topic_key for action=chain (active or deprecated anchor)',
+    })),
+    topic_key: Type.Optional(Type.String({
+      description: 'Optional exact non-empty topic_key filter for action=list or action=search, or mutually exclusive with id as anchor for action=chain',
+    })),
+    limit: Type.Optional(Type.Integer({
+      minimum: 1,
+      maximum: 20,
+      description: 'Optional page size limit (1 to 20) for action=search (default 5) or action=list (default 10); forbidden on get and chain',
+    })),
+    cursor: Type.Optional(Type.String({
+      description: 'Opaque base64url continuation cursor returned by a prior memory_deprecated call; keep selectors unchanged and never invent',
+    })),
+    global: Type.Optional(Type.Boolean({
+      description: 'Expand deprecated memory reads across all projects and global scope when relevant; false/default stays in current resolved scope and never grants writes',
     })),
   },
   { additionalProperties: false },

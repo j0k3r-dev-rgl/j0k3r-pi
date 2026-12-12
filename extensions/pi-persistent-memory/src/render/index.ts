@@ -168,6 +168,22 @@ function callArguments(toolName: string, args: any): string {
       }
       return String(act);
     }
+    case 'memory_deprecated': {
+      const act = args?.action ?? 'list';
+      if (act === 'search') {
+        return ['search', args?.query ? `"${args.query}"` : '', args?.topic_key ? `topic:${args.topic_key}` : '', args?.global ? 'all projects' : ''].filter(Boolean).join(' ');
+      }
+      if (act === 'list') {
+        return ['list', args?.topic_key ? `topic:${args.topic_key}` : '', args?.global ? 'all projects' : ''].filter(Boolean).join(' ');
+      }
+      if (act === 'get') {
+        return ['get', args?.id !== undefined ? `#${args.id}` : ''].filter(Boolean).join(' ');
+      }
+      if (act === 'chain') {
+        return ['chain', args?.id !== undefined ? `#${args.id}` : args?.topic_key ? `topic:${args.topic_key}` : ''].filter(Boolean).join(' ');
+      }
+      return String(act);
+    }
     default:
       return '';
   }
@@ -176,10 +192,13 @@ function callArguments(toolName: string, args: any): string {
 function resultSummary(toolName: string, details: any): string {
   const id = details?.id ? ` #${details.id}` : '';
   switch (toolName) {
-    case 'memory_save':
-      return details?.action === 'reindex'
-        ? `Reindexed ${details.processed ?? 0} (${details.succeeded ?? 0} ok, ${details.failed ?? 0} failed)`
-        : `Saved${id} (${details?.indexing_status === 'indexed' ? 'indexed' : 'pending indexing'})`;
+    case 'memory_save': {
+      if (details?.action === 'reindex') {
+        return `Reindexed ${details.processed ?? 0} (${details.succeeded ?? 0} ok, ${details.failed ?? 0} failed)`;
+      }
+      const superseded = details?.superseded_memory_id != null ? `, supersedes #${details.superseded_memory_id}` : '';
+      return `Saved${id} (${details?.indexing_status === 'indexed' ? 'indexed' : 'pending indexing'}${superseded})`;
+    }
     case 'memory_search':
       return `Found ${details?.count ?? details?.node_count ?? 0} result(s)`;
     case 'memory_get':
@@ -225,6 +244,24 @@ function resultSummary(toolName: string, details: any): string {
         return `Reindexed ${details?.processed ?? 0} archive(s) (${details?.succeeded ?? 0} ok, ${details?.failed ?? 0} failed)`;
       }
       return `Archive completed${aid !== undefined ? ` #${aid}` : ''}${wfType}`;
+    }
+    case 'memory_deprecated': {
+      const act = details?.action;
+      if (act === 'search') {
+        return `Found ${details?.count ?? 0} deprecated record(s)`;
+      }
+      if (act === 'list') {
+        return `Listed ${details?.count ?? 0} deprecated record(s)`;
+      }
+      if (act === 'get') {
+        const aid = details?.archive_id != null ? ` (archive #${details.archive_id})` : '';
+        return `Retrieved deprecated${id}${aid}`;
+      }
+      if (act === 'chain') {
+        const anchor = details?.anchor_id != null ? ` #${details.anchor_id}` : '';
+        return `Chain${anchor} (${details?.total_versions ?? details?.count ?? 0} version(s))`;
+      }
+      return `Deprecated completed${id}`;
     }
     default:
       return 'Completed';

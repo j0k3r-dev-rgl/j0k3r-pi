@@ -7,6 +7,7 @@ export interface Session {
   scope_key: string;
   kind: 'normal' | 'child';
   status: 'open' | 'closed';
+  parent_session_id: string | null;
   created_at: string;
   updated_at: string;
   closed_at: string | null;
@@ -21,6 +22,8 @@ export interface Memory {
   topic_key: string | null;
   content_version: number;
   deleted_at: string | null;
+  superseded_at: string | null;
+  superseded_by: number | null;
   indexing_status: 'pending' | 'indexed' | 'failed';
   pending_reason: string | null;
   session_id: string;

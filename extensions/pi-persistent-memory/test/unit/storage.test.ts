@@ -22,7 +22,11 @@ import {
   closeSession,
   countAssociatedKnowledge,
   cleanupTerminalChildSession,
+  getSession,
 } from '../../src/storage/session-store.ts';
+import { InvocationLease } from '../../src/lease.ts';
+import type { InvocationIdentityV1 } from '../../src/protocol.ts';
+import { OfflineE5Client } from '../fixtures/offline-e5.ts';
 
 function createTempDb(): { dir: string; dbPath: string; cleanup: () => void } {
   const dir = mkdtempSync(join(tmpdir(), 'pi-memory-mini-001-storage-'));
@@ -89,16 +93,16 @@ test('M1-A01: initSchema creates versioned schema idempotently and reports versi
       initSchema(db);
 
       const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
-      assert.equal(meta.version, 4);
+      assert.equal(meta.version, 5);
     });
 
-    // Incompatible version mismatch (0, 5, 99)
-    for (const badVersion of [0, 5, 99]) {
+    // Incompatible version mismatch (0, 6, 99)
+    for (const badVersion of [0, 6, 99]) {
       withDatabase(dbPath, (db) => {
         db.prepare('UPDATE schema_meta SET version = ?;').run(badVersion);
         assert.throws(() => {
           initSchema(db);
-        }, (err) => err instanceof SchemaVersionMismatchError);
+        }, (err) => err instanceof SchemaVersionMismatchError && err.expectedVersion === 5);
       });
     }
   } finally {
@@ -155,12 +159,12 @@ test('MINI-001: initSchema upgrades v1 schema to v2 additively preserving existi
       `);
     });
 
-    // 2. Run initSchema which must migrate to v4
+    // 2. Run initSchema which must migrate to v5
     withDatabase(dbPath, (db) => {
       initSchema(db);
 
       const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
-      assert.equal(meta.version, 4);
+      assert.equal(meta.version, 5);
 
       // Verify existing memory is intact
       const mem = db.prepare('SELECT * FROM memories WHERE id = 1;').get() as any;
@@ -598,7 +602,7 @@ test('M1-A01: Concurrent fresh database initialization across multiple workers s
         const journal = db.prepare('PRAGMA journal_mode;').get() as { journal_mode: string };
         assert.equal(journal.journal_mode, 'wal');
         const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
-        assert.equal(meta.version, 4);
+        assert.equal(meta.version, 5);
       });
     } finally {
       cleanup();
@@ -903,16 +907,16 @@ test('M1-A01: openDatabase propagates noncontention errors immediately without r
   assert.ok(elapsed < 1000, `Expected fast failure for noncontention error, got ${elapsed}ms`);
 });
 
-test('MINI-001: Fresh schema v4 initializes isolated workflow archive tables, prompt claim table, virtual tables, indexes, and CHECK constraint', () => {
+test('MINI-001: Fresh schema v5 initializes isolated workflow archive tables, prompt/memory claim tables, virtual tables, indexes, and CHECK constraint', () => {
   const { dbPath, cleanup } = createTempDb();
   try {
     withDatabase(dbPath, (db) => {
       initSchema(db);
 
       const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
-      assert.equal(meta.version, 4);
+      assert.equal(meta.version, 5);
 
-      // Verify all five isolated archive tables/virtual tables exist
+      // Verify all six isolated archive tables/virtual tables exist
       const tables = db
         .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'workflow_archive%';")
         .all() as Array<{ name: string }>;
@@ -923,8 +927,9 @@ test('MINI-001: Fresh schema v4 initializes isolated workflow archive tables, pr
         'workflow_archive_vectors',
         'workflow_archive_fts',
         'workflow_archive_prompts',
+        'workflow_archive_memories',
       ]) {
-        assert.ok(tableNames.has(expected), `Expected table ${expected} in schema v4`);
+        assert.ok(tableNames.has(expected), `Expected table ${expected} in schema v5`);
       }
 
       // Verify supporting indexes exist on workflow_archives, workflow_archive_prompts, memories, and user_messages
@@ -1044,12 +1049,12 @@ test('MINI-001: initSchema upgrades v2 schema to v3 additively preserving sessio
       `);
     });
 
-    // 2. Run initSchema to migrate v2 -> v4
+    // 2. Run initSchema to migrate v2 -> v5
     withDatabase(dbPath, (db) => {
       initSchema(db);
 
       const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
-      assert.equal(meta.version, 4);
+      assert.equal(meta.version, 5);
 
       const mem = db.prepare('SELECT title, content FROM memories WHERE id = 1;').get() as any;
       assert.equal(mem.title, 'Existing v2 Memory');
@@ -1159,12 +1164,12 @@ test('MINI-001: initSchema upgrades v3 to v4 with deterministic backfill, overla
       insertArchive.run('arch-5-mixed-invalid', '[0, -5, 1.5, "3", null, 4]');
     });
 
-    // 2. Run initSchema under PRAGMA foreign_keys = ON to migrate v3 -> v4
+    // 2. Run initSchema under PRAGMA foreign_keys = ON to migrate v3 -> v5
     withDatabase(dbPath, (db) => {
       initSchema(db);
 
       const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
-      assert.equal(meta.version, 4);
+      assert.equal(meta.version, 5);
 
       // Verify deterministic backfill: lowest workflow_archives.id wins overlaps; orphans/malformed/invalid skipped
       const claims = (
@@ -1286,6 +1291,346 @@ test('MINI-001: workflow_archive_prompts enforces PRIMARY KEY exclusivity, FK in
       assert.deepEqual(afterArchDelete, [
         { prompt_id: p3, archive_id: a2 },
       ]);
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test('MINI-001: Fresh schema v5 creates v5 columns, partial unique idx_memories_scope_topic, and deprecation indexes', () => {
+  const { dbPath, cleanup } = createTempDb();
+  try {
+    withDatabase(dbPath, (db) => {
+      initSchema(db);
+
+      const sessionCols = new Set(
+        (db.prepare('PRAGMA table_info(sessions);').all() as Array<{ name: string }>).map((c) => c.name),
+      );
+      assert.ok(sessionCols.has('parent_session_id'), 'sessions.parent_session_id column missing');
+
+      const memoryCols = new Set(
+        (db.prepare('PRAGMA table_info(memories);').all() as Array<{ name: string }>).map((c) => c.name),
+      );
+      assert.ok(memoryCols.has('superseded_at'), 'memories.superseded_at column missing');
+      assert.ok(memoryCols.has('superseded_by'), 'memories.superseded_by column missing');
+
+      const indexes = db
+        .prepare("SELECT name, tbl_name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL;")
+        .all() as Array<{ name: string; tbl_name: string; sql: string }>;
+
+      const topicIdx = indexes.find((idx) => idx.name === 'idx_memories_scope_topic');
+      assert.ok(topicIdx, 'idx_memories_scope_topic missing');
+      assert.match(topicIdx.sql, /WHERE\s+superseded_at\s+IS\s+NULL/i, 'idx_memories_scope_topic must be partial WHERE superseded_at IS NULL');
+
+      assert.ok(
+        indexes.some((idx) => idx.name === 'idx_memories_scope_superseded' && idx.tbl_name === 'memories'),
+        'idx_memories_scope_superseded missing',
+      );
+      assert.ok(
+        indexes.some((idx) => idx.name === 'idx_memories_superseded_by' && idx.tbl_name === 'memories'),
+        'idx_memories_superseded_by missing',
+      );
+      assert.ok(
+        indexes.some((idx) => idx.name === 'idx_workflow_archive_memories_archive' && idx.tbl_name === 'workflow_archive_memories'),
+        'idx_workflow_archive_memories_archive missing',
+      );
+
+      // Partial unique index behavior: multiple deprecated rows + 1 active row may share (scope_key, topic_key)
+      activateSession(db, 'sess-partial-idx', '["project","p-partial"]', 'normal');
+      const insertMem = db.prepare(`
+        INSERT INTO memories (
+          scope_key, title, content, type, topic_key, superseded_at, session_id, created_at, updated_at
+        ) VALUES (
+          '["project","p-partial"]', ?, 'body', 'decision', 'arch/shared-topic', ?, 'sess-partial-idx', datetime('now'), datetime('now')
+        );
+      `);
+      insertMem.run('Deprecated v1', '2026-07-01 10:00:00');
+      insertMem.run('Deprecated v2', '2026-07-01 11:00:00');
+      insertMem.run('Active v3', null);
+
+      // Inserting a second active row with the same (scope_key, topic_key) must fail with UNIQUE constraint error
+      assert.throws(() => {
+        insertMem.run('Duplicate Active v4', null);
+      }, /UNIQUE constraint failed/i);
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test('MINI-001: initSchema upgrades v4 to v5 with deterministic workflow_archive_memories backfill, partial index recreation, and steady-state idempotency', () => {
+  const { dbPath, cleanup } = createTempDb();
+  try {
+    // 1. Seed a v4 database with non-partial idx_memories_scope_topic and pre-v5 workflow_archives
+    withDatabase(dbPath, (db) => {
+      db.exec(`
+        CREATE TABLE schema_meta (
+          version INTEGER PRIMARY KEY,
+          updated_at TEXT NOT NULL
+        );
+        INSERT INTO schema_meta (version, updated_at) VALUES (4, datetime('now'));
+
+        CREATE TABLE sessions (
+          id TEXT PRIMARY KEY,
+          scope_key TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          status TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          closed_at TEXT
+        );
+
+        CREATE TABLE memories (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          scope_key TEXT NOT NULL,
+          title TEXT NOT NULL,
+          content TEXT NOT NULL,
+          type TEXT NOT NULL,
+          topic_key TEXT,
+          content_version INTEGER NOT NULL DEFAULT 1,
+          deleted_at TEXT,
+          indexing_status TEXT NOT NULL DEFAULT 'pending',
+          pending_reason TEXT,
+          session_id TEXT NOT NULL,
+          invoking_parent_session_id TEXT,
+          invocation_id TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (session_id) REFERENCES sessions(id)
+        );
+        CREATE UNIQUE INDEX idx_memories_scope_topic ON memories(scope_key, topic_key);
+
+        CREATE TABLE workflow_archives (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          scope_key TEXT NOT NULL,
+          project_key TEXT,
+          workflow_type TEXT NOT NULL CHECK (workflow_type IN ('planned', 'direct')),
+          slug TEXT NOT NULL,
+          commit_sha TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          artifacts_markdown TEXT NOT NULL,
+          artifacts_manifest_json TEXT NOT NULL,
+          started_at TEXT NOT NULL,
+          finished_at TEXT NOT NULL,
+          linked_memory_ids_json TEXT NOT NULL DEFAULT '[]',
+          linked_prompt_ids_json TEXT NOT NULL DEFAULT '[]',
+          content_version INTEGER NOT NULL DEFAULT 1,
+          indexing_status TEXT NOT NULL DEFAULT 'pending',
+          pending_reason TEXT,
+          session_id TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (session_id) REFERENCES sessions(id)
+        );
+
+        INSERT INTO sessions (id, scope_key, kind, status, created_at, updated_at)
+        VALUES ('sess-v4', '["project","p4"]', 'normal', 'open', datetime('now'), datetime('now'));
+
+        INSERT INTO memories (id, scope_key, title, content, type, topic_key, session_id, created_at, updated_at) VALUES
+          (1, '["project","p4"]', 'Mem 1', 'Body 1', 'note', 'topic/one', 'sess-v4', '2026-01-01 10:00:00', '2026-01-01 10:00:00'),
+          (2, '["project","p4"]', 'Mem 2', 'Body 2', 'note', NULL, 'sess-v4', '2026-01-01 10:01:00', '2026-01-01 10:01:00'),
+          (3, '["project","p4"]', 'Mem 3', 'Body 3', 'note', NULL, 'sess-v4', '2026-01-01 10:02:00', '2026-01-01 10:02:00'),
+          (4, '["project","p4"]', 'Mem 4', 'Body 4', 'note', NULL, 'sess-v4', '2026-01-01 10:03:00', '2026-01-01 10:03:00');
+      `);
+
+      const insertArchive = db.prepare(`
+        INSERT INTO workflow_archives (
+          scope_key, project_key, workflow_type, slug, commit_sha, summary,
+          artifacts_markdown, artifacts_manifest_json, started_at, finished_at,
+          linked_memory_ids_json, linked_prompt_ids_json, content_version,
+          indexing_status, session_id, created_at, updated_at
+        ) VALUES (
+          '["project","p4"]', 'git:/repo-v4', 'direct', ?,
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'Summary',
+          '# Doc', '[]', '2026-01-01 10:00:00', '2026-01-01 11:00:00',
+          ?, '[]', 1, 'indexed', 'sess-v4',
+          datetime('now'), datetime('now')
+        );
+      `);
+
+      insertArchive.run('arch-1', '[1, 2]');
+      insertArchive.run('arch-2-overlap-orphan', '[2, 3, 9999]');
+      insertArchive.run('arch-3-malformed', '{bad-json');
+      insertArchive.run('arch-4-non-array', '{"memory_id": 4}');
+      insertArchive.run('arch-5-mixed-invalid', '[0, -5, 1.5, "3", null, 4]');
+    });
+
+    // 2. Run initSchema to migrate v4 -> v5
+    withDatabase(dbPath, (db) => {
+      initSchema(db);
+
+      const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
+      assert.equal(meta.version, 5);
+
+      // Verify deterministic backfill: lowest archive_id wins overlaps; orphans/malformed/non-array/non-positive-safe-int skipped
+      const claims = (
+        db
+          .prepare('SELECT memory_id, archive_id FROM workflow_archive_memories ORDER BY memory_id ASC;')
+          .all() as Array<{ memory_id: number; archive_id: number }>
+      ).map((r) => ({ memory_id: r.memory_id, archive_id: r.archive_id }));
+      assert.deepEqual(claims, [
+        { memory_id: 1, archive_id: 1 },
+        { memory_id: 2, archive_id: 1 },
+        { memory_id: 3, archive_id: 2 },
+        { memory_id: 4, archive_id: 5 },
+      ]);
+
+      // Verify historical linked_memory_ids_json preserved unchanged
+      const archiveRows = (
+        db
+          .prepare('SELECT id, linked_memory_ids_json FROM workflow_archives ORDER BY id ASC;')
+          .all() as Array<{ id: number; linked_memory_ids_json: string }>
+      ).map((r) => ({ id: r.id, linked_memory_ids_json: r.linked_memory_ids_json }));
+      assert.deepEqual(archiveRows, [
+        { id: 1, linked_memory_ids_json: '[1, 2]' },
+        { id: 2, linked_memory_ids_json: '[2, 3, 9999]' },
+        { id: 3, linked_memory_ids_json: '{bad-json' },
+        { id: 4, linked_memory_ids_json: '{"memory_id": 4}' },
+        { id: 5, linked_memory_ids_json: '[0, -5, 1.5, "3", null, 4]' },
+      ]);
+
+      // Verify idx_memories_scope_topic was replaced with a partial unique index
+      db.prepare("UPDATE memories SET superseded_at = '2026-01-02 00:00:00' WHERE id = 1;").run();
+      db.prepare(`
+        INSERT INTO memories (scope_key, title, content, type, topic_key, session_id, created_at, updated_at)
+        VALUES ('["project","p4"]', 'Mem 1 v2', 'Body v2', 'note', 'topic/one', 'sess-v4', datetime('now'), datetime('now'));
+      `).run();
+
+      // Steady-state v5 idempotency: deleting a claim and re-running initSchema must NOT re-backfill freed claims
+      db.prepare('DELETE FROM workflow_archive_memories WHERE memory_id = 1;').run();
+      initSchema(db);
+
+      const claimsAfterReinit = (
+        db
+          .prepare('SELECT memory_id, archive_id FROM workflow_archive_memories ORDER BY memory_id ASC;')
+          .all() as Array<{ memory_id: number; archive_id: number }>
+      ).map((r) => ({ memory_id: r.memory_id, archive_id: r.archive_id }));
+      assert.deepEqual(claimsAfterReinit, [
+        { memory_id: 2, archive_id: 1 },
+        { memory_id: 3, archive_id: 2 },
+        { memory_id: 4, archive_id: 5 },
+      ]);
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test('MINI-001: workflow_archive_memories enforces PRIMARY KEY exclusivity, FK integrity, and ON DELETE CASCADE', () => {
+  const { dbPath, cleanup } = createTempDb();
+  try {
+    withDatabase(dbPath, (db) => {
+      initSchema(db);
+      activateSession(db, 'sess-mem-cascade', '["project","p-mcas"]', 'normal');
+
+      const m1 = createMemory(db, { scopeKey: '["project","p-mcas"]', title: 'M1', content: 'C1', type: 'note', sessionId: 'sess-mem-cascade' }).id;
+      const m2 = createMemory(db, { scopeKey: '["project","p-mcas"]', title: 'M2', content: 'C2', type: 'note', sessionId: 'sess-mem-cascade' }).id;
+      const m3 = createMemory(db, { scopeKey: '["project","p-mcas"]', title: 'M3', content: 'C3', type: 'note', sessionId: 'sess-mem-cascade' }).id;
+      const m4Unclaimed = createMemory(db, { scopeKey: '["project","p-mcas"]', title: 'M4', content: 'C4', type: 'note', sessionId: 'sess-mem-cascade' }).id;
+
+      const insertArch = db.prepare(`
+        INSERT INTO workflow_archives (
+          scope_key, project_key, workflow_type, slug, commit_sha, summary,
+          artifacts_markdown, artifacts_manifest_json, started_at, finished_at,
+          linked_memory_ids_json, linked_prompt_ids_json, content_version,
+          indexing_status, session_id, created_at, updated_at
+        ) VALUES (
+          '["project","p-mcas"]', 'git:/repo-mcas', 'direct', ?,
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'Summary',
+          '# Doc', '[]', '2026-01-01 10:00:00', '2026-01-01 11:00:00',
+          '[]', '[]', 1, 'indexed', 'sess-mem-cascade',
+          datetime('now'), datetime('now')
+        );
+      `);
+      const a1 = Number(insertArch.run('arch-mcas-1').lastInsertRowid);
+      const a2 = Number(insertArch.run('arch-mcas-2').lastInsertRowid);
+
+      const insertClaim = db.prepare('INSERT INTO workflow_archive_memories (memory_id, archive_id) VALUES (?, ?);');
+      insertClaim.run(m1, a1);
+      insertClaim.run(m2, a1);
+      insertClaim.run(m3, a2);
+
+      // PRIMARY KEY prevents double-claiming the same memory across archives
+      assert.throws(() => {
+        insertClaim.run(m1, a2);
+      }, /UNIQUE constraint failed|PRIMARY KEY constraint failed/i);
+
+      // Foreign keys prevent orphan memory_id or archive_id
+      assert.throws(() => {
+        insertClaim.run(999999, a1);
+      }, /FOREIGN KEY constraint failed/i);
+      assert.throws(() => {
+        insertClaim.run(m4Unclaimed, 999999);
+      }, /FOREIGN KEY constraint failed/i);
+
+      // ON DELETE CASCADE from memories removes only m1's claim
+      db.prepare('DELETE FROM memories WHERE id = ?;').run(m1);
+      const afterMemDelete = (
+        db
+          .prepare('SELECT memory_id, archive_id FROM workflow_archive_memories ORDER BY memory_id ASC;')
+          .all() as Array<{ memory_id: number; archive_id: number }>
+      ).map((r) => ({ memory_id: r.memory_id, archive_id: r.archive_id }));
+      assert.deepEqual(afterMemDelete, [
+        { memory_id: m2, archive_id: a1 },
+        { memory_id: m3, archive_id: a2 },
+      ]);
+
+      // ON DELETE CASCADE from workflow_archives removes a1's remaining claims while preserving a2's claims
+      db.prepare('DELETE FROM workflow_archives WHERE id = ?;').run(a1);
+      const afterArchDelete = (
+        db
+          .prepare('SELECT memory_id, archive_id FROM workflow_archive_memories ORDER BY memory_id ASC;')
+          .all() as Array<{ memory_id: number; archive_id: number }>
+      ).map((r) => ({ memory_id: r.memory_id, archive_id: r.archive_id }));
+      assert.deepEqual(afterArchDelete, [
+        { memory_id: m3, archive_id: a2 },
+      ]);
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test('MINI-001: activateSession and InvocationLease.activate() persist sessions.parent_session_id without clobbering on re-activation', async () => {
+  const { dbPath, cleanup } = createTempDb();
+  try {
+    withDatabase(dbPath, (db) => {
+      initSchema(db);
+
+      // Existing 4-argument caller stores parent_session_id = null
+      const root = activateSession(db, 'sess-root-1', '["project","p-parent"]', 'normal');
+      assert.equal(root.parent_session_id, null);
+
+      // 5-argument caller persists parent_session_id
+      const child = activateSession(db, 'sess-child-1', '["project","p-parent"]', 'child', 'sess-root-1');
+      assert.equal(child.parent_session_id, 'sess-root-1');
+
+      // Re-activating without parentSessionId preserves the stored parent ID via COALESCE
+      const reactivated = activateSession(db, 'sess-child-1', '["project","p-parent"]', 'child');
+      assert.equal(reactivated.parent_session_id, 'sess-root-1');
+    });
+
+    // InvocationLease.activate() persists invokingParentSessionId onto sessions.parent_session_id
+    const identity: InvocationIdentityV1 = {
+      version: 1,
+      invocationId: 'inv-parent-link-1',
+      childSessionId: 'sess-lease-child-1',
+      invokingParentSessionId: 'sess-root-1',
+      taskId: 'task-parent-link',
+      attempt: 1,
+    };
+    const lease = new InvocationLease(
+      identity,
+      dbPath,
+      { cwd: '/tmp', isProjectTrusted: () => true },
+      { client: new OfflineE5Client() },
+    );
+    await lease.activate();
+
+    withDatabase(dbPath, (db) => {
+      const row = getSession(db, 'sess-lease-child-1');
+      assert.ok(row, 'child session must be persisted by InvocationLease.activate()');
+      assert.equal(row.parent_session_id, 'sess-root-1');
     });
   } finally {
     cleanup();

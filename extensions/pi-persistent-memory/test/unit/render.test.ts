@@ -217,9 +217,9 @@ test('M5-A07: Width safety across terminals (0, 1, 2, 10, 20, 80) with CJK/emoji
   });
 });
 
-test('All eleven memory tools carry compactToolRenderingVersion: 1 and use one transparent cyan inline row and lossless expanded text', () => {
+test('All twelve memory tools carry compactToolRenderingVersion: 1 and use one transparent cyan inline row and lossless expanded text', () => {
   const tools = createMemoryTools();
-  assert.equal(tools.length, 11);
+  assert.equal(tools.length, 12);
   for (const tool of tools) {
     assert.equal((tool as any).compactToolRenderingVersion, 1, tool.name);
     assert.equal(tool.renderShell, 'self', tool.name);
@@ -494,6 +494,156 @@ test('MINI-003: memory_archive renders all 5 actions with workflow_type, continu
     assertNoHints(collapsed);
 
     // Expanded state preserves exact body text including blank lines
+    comp.setExpanded(true);
+    const expanded = comp.render(140);
+    assert.deepEqual(
+      expanded.map((l) => l.replace(/\x1b\[[0-9;]*m/g, '')).filter((l) => l.length > 0),
+      tc.text.split('\n').map((l) => ` ${l}`),
+      `${tc.name} expanded body`,
+    );
+    assertTransparentAndUnboxed(expanded);
+    assertNoHints(expanded);
+
+    // Width safety across narrow and standard terminals
+    for (const width of [0, 1, 2, 10, 20, 80]) {
+      for (const exp of [false, true]) {
+        comp.setExpanded(exp);
+        const lines = comp.render(width);
+        if (width === 0) {
+          assert.equal(lines.length, 0, `${tc.name} width 0 must emit 0 lines`);
+        } else {
+          for (const line of lines) {
+            assert.ok(visibleWidth(line) <= width, `${tc.name} width ${width} (expanded=${exp}) exceeded: ${visibleWidth(line)}`);
+          }
+        }
+      }
+    }
+  }
+});
+
+test('MINI-003 & MINI-004: memory_save surfaces supersedes #<id> and memory_deprecated renders all 4 actions with width safety', () => {
+  const tools = createMemoryTools();
+  const saveTool = tools.find((t) => t.name === 'memory_save')!;
+  const saveComp = new ToolExecutionComponent(
+    'memory_save',
+    'call-save-superseded',
+    { action: 'save', title: 'Updated Decision', type: 'decision' },
+    {},
+    saveTool as any,
+    { requestRender() {} } as any,
+    process.cwd(),
+  );
+  saveComp.updateResult(
+    {
+      content: [{ type: 'text', text: 'Memory [14] saved and indexed\nSuperseded: [9]' }],
+      details: { action: 'save', id: 14, superseded_memory_id: 9, indexing_status: 'indexed', status: 'saved' },
+      isError: false,
+    },
+    false,
+  );
+  const saveCollapsed = plainLines(saveComp.render(140)).join(' ');
+  assert.match(saveCollapsed, /supersedes #9/i);
+  assertTransparentAndUnboxed(saveComp.render(140));
+  assertNoHints(saveComp.render(140));
+
+  const deprecatedTool = tools.find((t) => t.name === 'memory_deprecated')!;
+  assert.ok(deprecatedTool, 'memory_deprecated tool must be registered');
+  assert.equal((deprecatedTool as any).compactToolRenderingVersion, 1);
+  assert.equal(deprecatedTool.renderShell, 'self');
+
+  const cases: Array<{
+    name: string;
+    args: Record<string, unknown>;
+    details: Record<string, unknown>;
+    text: string;
+    isError?: boolean;
+    expectCollapsed?: RegExp[];
+  }> = [
+    {
+      name: 'list',
+      args: { action: 'list', topic_key: 'arch/auth' },
+      details: { domain: 'deprecated_memory', action: 'list', count: 2, has_more: false },
+      text: '[5] Auth v1 (archive #1)\n[9] Auth v2 (archive #2)',
+      expectCollapsed: [/memory_deprecated/, /list/i],
+    },
+    {
+      name: 'search with continuation',
+      args: { action: 'search', query: 'oauth token' },
+      details: { domain: 'deprecated_memory', action: 'search', count: 3, has_more: true, next_cursor: 'SECRET_CURSOR' },
+      text: '[5] Auth v1\nOld OAuth token flow',
+      expectCollapsed: [/memory_deprecated/, /oauth token/i],
+    },
+    {
+      name: 'get detail',
+      args: { action: 'get', id: 5 },
+      details: {
+        domain: 'deprecated_memory',
+        action: 'get',
+        id: 5,
+        superseded_by: 9,
+        archive_id: 1,
+        has_more: false,
+      },
+      text: 'Deprecated memory [5] Auth v1\nSuperseded by: [9] · Archive: [1]\n\nFull old body',
+      expectCollapsed: [/memory_deprecated/, /5/],
+    },
+    {
+      name: 'chain',
+      args: { action: 'chain', topic_key: 'arch/auth' },
+      details: {
+        domain: 'deprecated_memory',
+        action: 'chain',
+        anchor_id: 14,
+        total_versions: 3,
+        count: 3,
+        has_more: false,
+      },
+      text: 'Deprecation chain (3 versions):\nv1 [5] Auth v1 (deprecated, archive #1) -> [9]\nv2 [9] Auth v2 (deprecated, archive #2) -> [14]\nv3 [14] Auth v3 (active)',
+      expectCollapsed: [/memory_deprecated/, /chain/i],
+    },
+    {
+      name: 'error state',
+      args: { action: 'get', id: 999 },
+      details: { error: 'target_not_found: Deprecated memory 999 not found' },
+      text: 'Error: target_not_found: Deprecated memory 999 not found',
+      isError: true,
+      expectCollapsed: [/target_not_found/],
+    },
+  ];
+
+  for (const tc of cases) {
+    const comp = new ToolExecutionComponent(
+      'memory_deprecated',
+      `call-dep-${tc.name}`,
+      tc.args,
+      {},
+      deprecatedTool as any,
+      { requestRender() {} } as any,
+      process.cwd(),
+    );
+
+    // Partial state
+    comp.updateResult({ content: [{ type: 'text', text: 'Working...' }], isError: false }, true);
+    const partial = comp.render(100);
+    assert.ok(partial.length > 0, `${tc.name} partial must render`);
+    assertTransparentAndUnboxed(partial);
+    assertNoHints(partial);
+
+    // Completed collapsed state
+    comp.updateResult(
+      { content: [{ type: 'text', text: tc.text }], details: tc.details, isError: Boolean(tc.isError) },
+      false,
+    );
+    const collapsed = comp.render(140);
+    const collapsedPlain = plainLines(collapsed).join(' ');
+    assert.match(collapsedPlain, /🧠 memory_deprecated.*───/, `${tc.name} collapsed header`);
+    for (const pattern of tc.expectCollapsed ?? []) {
+      assert.match(collapsedPlain, pattern, `${tc.name} collapsed must match ${pattern}`);
+    }
+    assertTransparentAndUnboxed(collapsed);
+    assertNoHints(collapsed);
+
+    // Expanded state preserves exact body text
     comp.setExpanded(true);
     const expanded = comp.render(140);
     assert.deepEqual(

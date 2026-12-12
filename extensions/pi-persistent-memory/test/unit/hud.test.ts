@@ -75,3 +75,30 @@ test('HUD lists only ID and title for hundreds of active project memories', t =>
   assert.ok(!value.lines.join('\n').includes('secret'));
   assert.ok(!value.lines.join('\n').includes('gone'));
 });
+
+test('HUD excludes superseded memories on schema v5 databases while retaining active memories', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'memory-hud-v5-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'memory.db');
+  const ctx = { mode: 'tui', cwd: dir, isProjectTrusted: () => true };
+  const key = encodeScope(resolveScope(dir));
+  const db = new DatabaseSync(path);
+  db.exec(
+    'CREATE TABLE memories(id INTEGER PRIMARY KEY, title TEXT, content TEXT, type TEXT, scope_key TEXT, deleted_at TEXT, superseded_at TEXT, updated_at TEXT, indexing_status TEXT)',
+  );
+  const insert = db.prepare('INSERT INTO memories VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  insert.run(1, 'Active Indexed', 'body 1', 'note', key, null, null, '2026-07-01 10:00:00', 'indexed');
+  insert.run(2, 'Active Pending', 'body 2', 'note', key, null, null, '2026-07-01 10:01:00', 'pending');
+  insert.run(3, 'Superseded Indexed', 'old 3', 'note', key, null, '2026-07-01 10:05:00', '2026-07-01 09:00:00', 'indexed');
+  insert.run(4, 'Superseded Pending', 'old 4', 'note', key, null, '2026-07-01 10:06:00', '2026-07-01 09:01:00', 'pending');
+  insert.run(5, 'Superseded Failed', 'old 5', 'note', key, null, '2026-07-01 10:07:00', '2026-07-01 09:02:00', 'failed');
+  db.close();
+
+  const value = readHudMemories(path, ctx);
+  assert.equal(value.total, 2);
+  assert.ok(value.header.some(line => line.includes('Indexadas: 1')));
+  assert.ok(value.header.some(line => line.includes('Pendientes: 1')));
+  assert.ok(value.header.some(line => line.includes('Con error: 0')));
+  assert.deepEqual(value.lines.sort(), ['#1 · Active Indexed', '#2 · Active Pending']);
+  assert.ok(!value.lines.join('\n').includes('Superseded'));
+});

@@ -59,20 +59,20 @@ export class ActivationDiagnostics {
         if (scopeKey === '["global"]') {
           const row = db.prepare(`
             SELECT count(*) as cnt FROM memories
-            WHERE deleted_at IS NULL AND indexing_status IN ('pending', 'failed');
+            WHERE deleted_at IS NULL AND superseded_at IS NULL AND indexing_status IN ('pending', 'failed');
           `).get() as { cnt?: number } | undefined;
           pendingInScope = row?.cnt ?? 0;
           pendingElsewhere = false;
         } else {
           const scopeRow = db.prepare(`
             SELECT count(*) as cnt FROM memories
-            WHERE scope_key = ? AND deleted_at IS NULL AND indexing_status IN ('pending', 'failed');
+            WHERE scope_key = ? AND deleted_at IS NULL AND superseded_at IS NULL AND indexing_status IN ('pending', 'failed');
           `).get(scopeKey) as { cnt?: number } | undefined;
           pendingInScope = scopeRow?.cnt ?? 0;
 
           const elsewhereRow = db.prepare(`
             SELECT count(*) as cnt FROM memories
-            WHERE scope_key != ? AND deleted_at IS NULL AND indexing_status IN ('pending', 'failed')
+            WHERE scope_key != ? AND deleted_at IS NULL AND superseded_at IS NULL AND indexing_status IN ('pending', 'failed')
             LIMIT 1;
           `).get(scopeKey) as { cnt?: number } | undefined;
           pendingElsewhere = (elsewhereRow?.cnt ?? 0) > 0;

@@ -131,9 +131,9 @@ function createMockOpContext(dbPath: string, scope: Scope, sessionId = 'test-ses
   };
 }
 
-test('M5-A01: Exactly eleven tools register with valid provider-compatible flat schemas and additionalProperties false', () => {
+test('M5-A01: Exactly twelve tools register with valid provider-compatible flat schemas and additionalProperties false', () => {
   const tools = createMemoryTools();
-  assert.equal(tools.length, 11);
+  assert.equal(tools.length, 12);
 
   const registeredNames = tools.map((t) => t.name).sort();
   const expectedNames = [
@@ -141,6 +141,7 @@ test('M5-A01: Exactly eleven tools register with valid provider-compatible flat 
     'memory_context',
     'memory_delete',
     'memory_deleted_list',
+    'memory_deprecated',
     'memory_entity',
     'memory_get',
     'memory_history',
@@ -156,6 +157,11 @@ test('M5-A01: Exactly eleven tools register with valid provider-compatible flat 
   const archiveTool = tools.find((t) => t.name === 'memory_archive')!;
   assert.equal((archiveTool as any).exposure, undefined, 'memory_archive must be always-active (no exposure: deferred)');
 
+  // memory_deprecated must be deferred under memory-admin
+  const deprecatedTool = tools.find((t) => t.name === 'memory_deprecated')!;
+  assert.equal((deprecatedTool as any).exposure, 'deferred', 'memory_deprecated must have exposure: deferred');
+  assert.equal((deprecatedTool as any).namespace?.name, 'memory-admin', 'memory_deprecated must belong to memory-admin namespace');
+
   for (const tool of tools) {
     const schema = tool.parameters as any;
     assert.equal(schema.type, 'object', `Tool ${tool.name} must have root Type.Object`);
@@ -164,7 +170,7 @@ test('M5-A01: Exactly eleven tools register with valid provider-compatible flat 
   }
 });
 
-test('Memory guidance: all eleven registered tools expose actionable prompt guidelines and parameter help', () => {
+test('Memory guidance: all twelve registered tools expose actionable prompt guidelines and parameter help', () => {
   for (const tool of createMemoryTools()) {
     assert.ok(tool.promptGuidelines?.length, `${tool.name} must provide guidelines to Pi and lean subagents`);
     for (const guideline of tool.promptGuidelines!) {
@@ -404,6 +410,8 @@ test('M5-A06: Complete serialized AgentToolResult is <= 6144 bytes across all to
         args = { id: 1, owner_scope: 'project' };
       } else if (tool.name === 'memory_deleted_list') {
         args = {};
+      } else if (tool.name === 'memory_deprecated') {
+        args = { action: 'list' };
       } else if (tool.name === 'memory_entity') {
         args = { action: 'list' };
       } else if (tool.name === 'memory_relation') {

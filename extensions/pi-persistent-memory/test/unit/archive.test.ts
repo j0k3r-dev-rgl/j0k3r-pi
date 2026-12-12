@@ -544,6 +544,13 @@ test('MINI-001: UTC normalization links exact boundary memories (created_at/upda
         claimRows.map((r) => r.prompt_id),
         [promptAtStart, promptAtEnd].sort((a, b) => a - b),
       );
+      const memClaimRows = db
+        .prepare('SELECT memory_id FROM workflow_archive_memories WHERE archive_id = ? ORDER BY memory_id ASC;')
+        .all(d.id) as Array<{ memory_id: number }>;
+      assert.deepEqual(
+        memClaimRows.map((r) => r.memory_id),
+        [memAtStart, memUpdatedInWindow, memAtEnd].sort((a, b) => a - b),
+      );
     });
 
     // Global scope: records project_key = null, linked_prompt_ids = [], zero claims, and surfaces a visible warning
@@ -1904,6 +1911,424 @@ test('MINI-002: Opt-in prompt_scope=window enforces cross-mode 1-to-1 exclusivit
         assert.equal(c, 0, `${extra.label} must insert zero workflow_archive_prompts rows`);
       });
     }
+  } finally {
+    fx.cleanup();
+  }
+});
+
+// ============================================================================
+// MINI-002: Exclusive 1-to-1 Session & Child-Session Memory Claiming
+// ============================================================================
+
+test('MINI-002: Session mode claims root, direct child (parent_session_id & invoking_parent_session_id), and multi-hop grandchild memories 1-to-1 while excluding unrelated, foreign, deleted, and superseded rows', async () => {
+  const fx = createArchiveFixture();
+  try {
+    const scope: Scope = { kind: 'project', project: 'proj-mem-claim' };
+    const foreignScope: Scope = { kind: 'project', project: 'proj-mem-foreign' };
+    const scopeKey = encodeScope(scope);
+    const foreignScopeKey = encodeScope(foreignScope);
+    const rootCtx = createOpCtx(fx.dbPath, fx.repoDir, scope, { sessionId: 'sess-root-mc' });
+    const archiveTool = getArchiveTool();
+
+    let mRoot = 0;
+    let mChildDirect = 0;
+    let mChildLegacyParentRef = 0;
+    let mGrandchild = 0;
+    let mUnrelated = 0;
+    let mForeign = 0;
+    let mDeleted = 0;
+    let mSuperseded = 0;
+
+    withDatabase(fx.dbPath, (db) => {
+      // Direct child linked via sessions.parent_session_id
+      activateSession(db, 'sess-child-direct', scopeKey, 'child', 'sess-root-mc');
+      // Closed/pre-v5 child without sessions.parent_session_id, linked only via memories.invoking_parent_session_id
+      activateSession(db, 'sess-child-legacy', scopeKey, 'child');
+      // Multi-hop grandchild: root -> sess-child-direct -> sess-grandchild
+      activateSession(db, 'sess-grandchild', scopeKey, 'child', 'sess-child-direct');
+      // Unrelated session in same project
+      activateSession(db, 'sess-unrelated', scopeKey, 'normal');
+      // Foreign project session
+      activateSession(db, 'sess-foreign-mc', foreignScopeKey, 'normal');
+
+      mRoot = createMemory(db, {
+        scopeKey,
+        title: 'Root Memory',
+        content: 'Created in root session',
+        type: 'decision',
+        sessionId: 'sess-root-mc',
+      }).id;
+
+      mChildDirect = createMemory(db, {
+        scopeKey,
+        title: 'Direct Child Memory',
+        content: 'Created by direct child',
+        type: 'note',
+        sessionId: 'sess-child-direct',
+        invokingParentSessionId: 'sess-root-mc',
+      }).id;
+
+      mChildLegacyParentRef = createMemory(db, {
+        scopeKey,
+        title: 'Legacy Child Memory',
+        content: 'Linked via invoking_parent_session_id only',
+        type: 'note',
+        sessionId: 'sess-child-legacy',
+        invokingParentSessionId: 'sess-root-mc',
+      }).id;
+      db.prepare("UPDATE sessions SET status = 'closed', closed_at = datetime('now') WHERE id = 'sess-child-legacy';").run();
+
+      mGrandchild = createMemory(db, {
+        scopeKey,
+        title: 'Grandchild Memory',
+        content: 'Created two hops down',
+        type: 'lesson',
+        sessionId: 'sess-grandchild',
+        invokingParentSessionId: 'sess-child-direct',
+      }).id;
+
+      mUnrelated = createMemory(db, {
+        scopeKey,
+        title: 'Unrelated Session Memory',
+        content: 'Must not be claimed',
+        type: 'note',
+        sessionId: 'sess-unrelated',
+      }).id;
+
+      mForeign = createMemory(db, {
+        scopeKey: foreignScopeKey,
+        title: 'Foreign Scope Memory',
+        content: 'Must not be claimed',
+        type: 'note',
+        sessionId: 'sess-foreign-mc',
+      }).id;
+
+      mDeleted = createMemory(db, {
+        scopeKey,
+        title: 'Deleted Root Memory',
+        content: 'Soft deleted',
+        type: 'note',
+        sessionId: 'sess-root-mc',
+      }).id;
+      softDeleteMemory(db, mDeleted, scopeKey);
+
+      mSuperseded = createMemory(db, {
+        scopeKey,
+        title: 'Superseded Root Memory',
+        content: 'Already deprecated',
+        type: 'note',
+        sessionId: 'sess-root-mc',
+      }).id;
+      db.prepare("UPDATE memories SET superseded_at = datetime('now') WHERE id = ?;").run(mSuperseded);
+    });
+
+    const saveRes = await archiveTool.execute(
+      'call-mc-session',
+      {
+        action: 'save',
+        markdown_content: '# Session Memory Claim\n\nBody.',
+        slug: 'session-mem-claim',
+        summary: 'Claim root, child, and grandchild active memories 1-to-1',
+        commit: fx.commitSha,
+      },
+      undefined,
+      undefined,
+      rootCtx as any,
+    );
+
+    assert.equal(saveRes.isError, false, `Unexpected error: ${resultText(saveRes)}`);
+    const d = saveRes.details as any;
+    const expectedIds = [mRoot, mChildDirect, mChildLegacyParentRef, mGrandchild].sort((a, b) => a - b);
+    assert.deepEqual(d.linked_memory_ids, expectedIds);
+    assert.ok(!d.linked_memory_ids.includes(mUnrelated));
+    assert.ok(!d.linked_memory_ids.includes(mForeign));
+    assert.ok(!d.linked_memory_ids.includes(mDeleted));
+    assert.ok(!d.linked_memory_ids.includes(mSuperseded));
+
+    withDatabase(fx.dbPath, (db) => {
+      const rows = db
+        .prepare('SELECT memory_id FROM workflow_archive_memories WHERE archive_id = ? ORDER BY memory_id ASC;')
+        .all(d.id) as Array<{ memory_id: number }>;
+      assert.deepEqual(rows.map((r) => r.memory_id), expectedIds);
+    });
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('MINI-002: Memory claiming enforces 1-to-1 exclusivity across repeated session saves and cross-mode session <-> window saves', async () => {
+  const fx = createArchiveFixture();
+  try {
+    const scope: Scope = { kind: 'project', project: 'proj-mem-excl' };
+    const scopeKey = encodeScope(scope);
+    const ctx1 = createOpCtx(fx.dbPath, fx.repoDir, scope, { sessionId: 'sess-excl-1' });
+    const ctx2 = createOpCtx(fx.dbPath, fx.repoDir, scope, { sessionId: 'sess-excl-2' });
+    const archiveTool = getArchiveTool();
+
+    let m1 = 0;
+    let m2 = 0;
+    let m3 = 0;
+    let m4 = 0;
+
+    withDatabase(fx.dbPath, (db) => {
+      const insertAt = (title: string, sess: string, ts: string): number => {
+        const m = createMemory(db, { scopeKey, title, content: title, type: 'note', sessionId: sess });
+        db.prepare('UPDATE memories SET created_at = ?, updated_at = ? WHERE id = ?;').run(ts, ts, m.id);
+        return m.id;
+      };
+      m1 = insertAt('S1 First', 'sess-excl-1', '2026-07-01 10:10:00');
+      m2 = insertAt('S2 InWindow', 'sess-excl-2', '2026-07-01 10:20:00');
+      m3 = insertAt('S2 OutOfWindow', 'sess-excl-2', '2026-07-01 12:30:00');
+    });
+
+    // 1. First session save on sess-excl-1 claims [m1]
+    const r1 = await archiveTool.execute(
+      'call-excl-1',
+      {
+        action: 'save',
+        markdown_content: '# Excl 1\n\nBody.',
+        slug: 'excl-1',
+        summary: 'Claim m1 in session 1',
+        commit: fx.commitSha,
+      },
+      undefined,
+      undefined,
+      ctx1 as any,
+    );
+    assert.equal(r1.isError, false);
+    assert.deepEqual((r1.details as any).linked_memory_ids, [m1]);
+
+    // 2. Second session save on sess-excl-1 claims [] (no re-claim)
+    const r2 = await archiveTool.execute(
+      'call-excl-2',
+      {
+        action: 'save',
+        markdown_content: '# Excl 2\n\nBody.',
+        slug: 'excl-2',
+        summary: 'No duplicate claim on second session save',
+        commit: fx.commitSha,
+      },
+      undefined,
+      undefined,
+      ctx1 as any,
+    );
+    assert.equal(r2.isError, false);
+    assert.deepEqual((r2.details as any).linked_memory_ids, []);
+
+    // 3. New memory m4 in sess-excl-1 is claimed exclusively by third save
+    withDatabase(fx.dbPath, (db) => {
+      m4 = createMemory(db, { scopeKey, title: 'S1 New', content: 'New', type: 'note', sessionId: 'sess-excl-1' }).id;
+    });
+    const r3 = await archiveTool.execute(
+      'call-excl-3',
+      {
+        action: 'save',
+        markdown_content: '# Excl 3\n\nBody.',
+        slug: 'excl-3',
+        summary: 'Claim only newly created m4',
+        commit: fx.commitSha,
+      },
+      undefined,
+      undefined,
+      ctx1 as any,
+    );
+    assert.equal(r3.isError, false);
+    assert.deepEqual((r3.details as any).linked_memory_ids, [m4]);
+
+    // 4. Window save covering [10:00, 11:00] claims ONLY [m2] (m1 already claimed by session save)
+    const r4 = await archiveTool.execute(
+      'call-excl-4',
+      {
+        action: 'save',
+        markdown_content: '# Excl Window\n\nBody.',
+        slug: 'excl-window',
+        summary: 'Window claim excludes session-claimed m1',
+        commit: fx.secondCommitSha,
+        prompt_scope: 'window',
+        started_at: '2026-07-01 10:00:00',
+        finished_at: '2026-07-01 11:00:00',
+      },
+      undefined,
+      undefined,
+      ctx1 as any,
+    );
+    assert.equal(r4.isError, false);
+    assert.deepEqual((r4.details as any).linked_memory_ids, [m2]);
+
+    // 5. Session save on sess-excl-2 claims ONLY [m3] (m2 already claimed by window save)
+    const r5 = await archiveTool.execute(
+      'call-excl-5',
+      {
+        action: 'save',
+        markdown_content: '# Excl S2\n\nBody.',
+        slug: 'excl-s2',
+        summary: 'Session save excludes window-claimed m2',
+        commit: fx.secondCommitSha,
+      },
+      undefined,
+      undefined,
+      ctx2 as any,
+    );
+    assert.equal(r5.isError, false);
+    assert.deepEqual((r5.details as any).linked_memory_ids, [m3]);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('MINI-002: Child caller without session_ids resolves claims to invokingParentSessionId and explicit session_ids claims across listed sessions and descendants', async () => {
+  const fx = createArchiveFixture();
+  try {
+    const scope: Scope = { kind: 'project', project: 'proj-child-caller' };
+    const scopeKey = encodeScope(scope);
+    const archiveTool = getArchiveTool();
+
+    withDatabase(fx.dbPath, (db) => {
+      activateSession(db, 'sess-parent-cc', scopeKey, 'normal');
+      activateSession(db, 'sess-child-caller', scopeKey, 'child', 'sess-parent-cc');
+      activateSession(db, 'sess-sibling-child', scopeKey, 'child', 'sess-parent-cc');
+      activateSession(db, 'sess-other-A', scopeKey, 'normal');
+      activateSession(db, 'sess-other-A-child', scopeKey, 'child', 'sess-other-A');
+      activateSession(db, 'sess-other-B', scopeKey, 'normal');
+      activateSession(db, 'sess-unlisted-C', scopeKey, 'normal');
+    });
+
+    const childCallerCtx = createOpCtx(fx.dbPath, fx.repoDir, scope, {
+      sessionId: 'sess-child-caller',
+      isChild: true,
+      invokingParentSessionId: 'sess-parent-cc',
+    });
+
+    let mParent = 0;
+    let mSibling = 0;
+    let mA = 0;
+    let mAChild = 0;
+    let mB = 0;
+    let mC = 0;
+
+    withDatabase(fx.dbPath, (db) => {
+      mParent = createMemory(db, { scopeKey, title: 'Parent', content: 'P', type: 'note', sessionId: 'sess-parent-cc' }).id;
+      mSibling = createMemory(db, {
+        scopeKey,
+        title: 'Sibling',
+        content: 'S',
+        type: 'note',
+        sessionId: 'sess-sibling-child',
+        invokingParentSessionId: 'sess-parent-cc',
+      }).id;
+      mA = createMemory(db, { scopeKey, title: 'Other A', content: 'A', type: 'note', sessionId: 'sess-other-A' }).id;
+      mAChild = createMemory(db, {
+        scopeKey,
+        title: 'Other A Child',
+        content: 'AC',
+        type: 'note',
+        sessionId: 'sess-other-A-child',
+        invokingParentSessionId: 'sess-other-A',
+      }).id;
+      mB = createMemory(db, { scopeKey, title: 'Other B', content: 'B', type: 'note', sessionId: 'sess-other-B' }).id;
+      mC = createMemory(db, { scopeKey, title: 'Unlisted C', content: 'C', type: 'note', sessionId: 'sess-unlisted-C' }).id;
+    });
+
+    // Child caller without session_ids claims parent + sibling descendant memories
+    const childSave = await archiveTool.execute(
+      'call-cc-1',
+      {
+        action: 'save',
+        markdown_content: '# Child Caller\n\nBody.',
+        slug: 'child-caller-claim',
+        summary: 'Child caller resolves claims to invokingParentSessionId',
+        commit: fx.commitSha,
+      },
+      undefined,
+      undefined,
+      childCallerCtx as any,
+    );
+    assert.equal(childSave.isError, false, `Unexpected error: ${resultText(childSave)}`);
+    assert.deepEqual((childSave.details as any).linked_memory_ids, [mParent, mSibling].sort((a, b) => a - b));
+
+    // Explicit session_ids claims across listed sessions and their descendants, excluding unlisted C
+    const multiSave = await archiveTool.execute(
+      'call-cc-multi',
+      {
+        action: 'save',
+        markdown_content: '# Multi Session Memories\n\nBody.',
+        slug: 'multi-session-mem-claim',
+        summary: 'Explicit session_ids claims listed sessions and descendants',
+        commit: fx.secondCommitSha,
+        prompt_scope: 'session',
+        session_ids: ['sess-other-A', 'sess-other-B'],
+      },
+      undefined,
+      undefined,
+      childCallerCtx as any,
+    );
+    assert.equal(multiSave.isError, false, `Unexpected error: ${resultText(multiSave)}`);
+    const ids = (multiSave.details as any).linked_memory_ids;
+    assert.deepEqual(ids, [mA, mAChild, mB].sort((a, b) => a - b));
+    assert.ok(!ids.includes(mC));
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('MINI-002: Synthetic parent_session_id cycle terminates cleanly, window+session_ids is rejected, and schema descriptions document memory claiming', async () => {
+  const fx = createArchiveFixture();
+  try {
+    const scope: Scope = { kind: 'project', project: 'proj-cycle' };
+    const scopeKey = encodeScope(scope);
+    const ctxA = createOpCtx(fx.dbPath, fx.repoDir, scope, { sessionId: 'sess-cyc-A' });
+    const archiveTool = getArchiveTool();
+
+    // Verify schema descriptions document both prompt and memory claiming
+    const props = (archiveTool.parameters as any).properties;
+    assert.match(props.prompt_scope.description, /memor/i, 'prompt_scope description must document memory claiming');
+    assert.match(props.session_ids.description, /memor/i, 'session_ids description must document memory claiming');
+
+    // Reject session_ids combined with prompt_scope: 'window'
+    const badCombo = await archiveTool.execute(
+      'call-cyc-bad',
+      {
+        action: 'save',
+        markdown_content: '# Bad Combo\n\nBody.',
+        slug: 'bad-combo',
+        summary: 'Must reject window + session_ids',
+        commit: fx.commitSha,
+        prompt_scope: 'window',
+        session_ids: ['sess-cyc-A'],
+      },
+      undefined,
+      undefined,
+      ctxA as any,
+    );
+    assert.equal(badCombo.isError, true);
+    assert.match(resultText(badCombo), /invalid_parameter/);
+
+    // Synthetic cycle: sess-cyc-A <-> sess-cyc-B
+    let mA = 0;
+    let mB = 0;
+    withDatabase(fx.dbPath, (db) => {
+      activateSession(db, 'sess-cyc-B', scopeKey, 'child', 'sess-cyc-A');
+      db.prepare("UPDATE sessions SET parent_session_id = 'sess-cyc-B' WHERE id = 'sess-cyc-A';").run();
+
+      mA = createMemory(db, { scopeKey, title: 'Cycle A', content: 'A', type: 'note', sessionId: 'sess-cyc-A' }).id;
+      mB = createMemory(db, { scopeKey, title: 'Cycle B', content: 'B', type: 'note', sessionId: 'sess-cyc-B' }).id;
+    });
+
+    const cycRes = await archiveTool.execute(
+      'call-cyc-ok',
+      {
+        action: 'save',
+        markdown_content: '# Cycle Safe\n\nBody.',
+        slug: 'cycle-safe',
+        summary: 'Cycle in sessions.parent_session_id must terminate cleanly',
+        commit: fx.commitSha,
+      },
+      undefined,
+      undefined,
+      ctxA as any,
+    );
+    assert.equal(cycRes.isError, false, `Unexpected error: ${resultText(cycRes)}`);
+    assert.deepEqual((cycRes.details as any).linked_memory_ids, [mA, mB].sort((a, b) => a - b));
   } finally {
     fx.cleanup();
   }

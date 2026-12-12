@@ -13,6 +13,7 @@ import {
   RelationSchema,
   HistorySchema,
   ArchiveSchema,
+  DeprecatedSchema,
 } from './schemas.ts';
 import {
   SAVE_TOOL_DESCRIPTION,
@@ -26,6 +27,7 @@ import {
   RELATION_TOOL_DESCRIPTION,
   HISTORY_TOOL_DESCRIPTION,
   ARCHIVE_TOOL_DESCRIPTION,
+  DEPRECATED_TOOL_DESCRIPTION,
   MEMORY_TOOL_GUIDELINES,
 } from './descriptions.ts';
 import { executeSaveTool } from './save.ts';
@@ -39,6 +41,7 @@ import { executeEntityTool } from './entity.ts';
 import { executeRelationTool } from './relation.ts';
 import { executeHistoryTool } from './history.ts';
 import { executeArchiveTool } from './archive.ts';
+import { executeDeprecatedTool } from './deprecated.ts';
 import { createToolRenderers } from '../render/index.ts';
 
 export const TOOL_NAMES = [
@@ -53,6 +56,7 @@ export const TOOL_NAMES = [
   'memory_entity',
   'memory_relation',
   'memory_history',
+  'memory_deprecated',
 ] as const;
 
 export type ToolName = (typeof TOOL_NAMES)[number];
@@ -107,12 +111,13 @@ export function createMemoryTools(lifecycle?: MemoryLifecycle): ToolDefinition[]
     memory_entity: createToolRenderers('memory_entity'),
     memory_relation: createToolRenderers('memory_relation'),
     memory_history: createToolRenderers('memory_history'),
+    memory_deprecated: createToolRenderers('memory_deprecated'),
   };
 
   const memoryAdminNamespace = {
     name: 'memory-admin',
     aliases: ['memory_admin', 'memory-graph', 'memory-history'] as const,
-    description: 'Persistent memory deletion/recovery, knowledge graph entities/relations, and user prompt history search.',
+    description: 'Persistent memory deletion/recovery, deprecated memory lineage inspection, knowledge graph entities/relations, and user prompt history search.',
   };
 
   return [
@@ -226,6 +231,17 @@ export function createMemoryTools(lifecycle?: MemoryLifecycle): ToolDefinition[]
       parameters: HistorySchema,
       execute: wrapExecutor('memory_history', executeHistoryTool),
       ...renderers.memory_history,
+    },
+    {
+      name: 'memory_deprecated',
+      label: 'Memory: Deprecated',
+      description: DEPRECATED_TOOL_DESCRIPTION,
+      promptGuidelines: MEMORY_TOOL_GUIDELINES.memory_deprecated,
+      exposure: 'deferred',
+      namespace: memoryAdminNamespace,
+      parameters: DeprecatedSchema,
+      execute: wrapExecutor('memory_deprecated', executeDeprecatedTool),
+      ...renderers.memory_deprecated,
     },
   ];
 }

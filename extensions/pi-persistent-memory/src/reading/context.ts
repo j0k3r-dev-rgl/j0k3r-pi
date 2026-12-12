@@ -110,8 +110,8 @@ export function readMemoryContext(
 
     // 1. Current native session's active session_summary first
     const sessionSummaryRow = (isGlobal
-      ? db.prepare('SELECT * FROM memories WHERE topic_key = ? AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT 1;').get(sessionSummaryKey)
-      : db.prepare('SELECT * FROM memories WHERE topic_key = ? AND scope_key = ? AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT 1;').get(sessionSummaryKey, sessionScopeKey)
+      ? db.prepare('SELECT * FROM memories WHERE topic_key = ? AND deleted_at IS NULL AND superseded_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT 1;').get(sessionSummaryKey)
+      : db.prepare('SELECT * FROM memories WHERE topic_key = ? AND scope_key = ? AND deleted_at IS NULL AND superseded_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT 1;').get(sessionSummaryKey, sessionScopeKey)
     ) as Memory | undefined;
 
     if (sessionSummaryRow) {
@@ -134,7 +134,7 @@ export function readMemoryContext(
     // 2. Latest project_summary second (if in project scope)
     if (options.sessionScope.kind === 'project') {
       const projectSummaryRow = db.prepare(
-        'SELECT * FROM memories WHERE type = \'project_summary\' AND scope_key = ? AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT 1;'
+        'SELECT * FROM memories WHERE type = \'project_summary\' AND scope_key = ? AND deleted_at IS NULL AND superseded_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT 1;'
       ).get(sessionScopeKey) as Memory | undefined;
 
       if (projectSummaryRow && !seenIds.has(projectSummaryRow.id)) {
@@ -157,8 +157,8 @@ export function readMemoryContext(
 
     // 3. Recent active authorized memories
     const recentQuery = isGlobal
-      ? 'SELECT * FROM memories WHERE deleted_at IS NULL ORDER BY updated_at DESC, id DESC;'
-      : 'SELECT * FROM memories WHERE deleted_at IS NULL AND scope_key = ? ORDER BY updated_at DESC, id DESC;';
+      ? 'SELECT * FROM memories WHERE deleted_at IS NULL AND superseded_at IS NULL ORDER BY updated_at DESC, id DESC;'
+      : 'SELECT * FROM memories WHERE deleted_at IS NULL AND superseded_at IS NULL AND scope_key = ? ORDER BY updated_at DESC, id DESC;';
 
     const recentRows = (isGlobal
       ? db.prepare(recentQuery).all()

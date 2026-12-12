@@ -88,8 +88,8 @@ export function readDeletedList(
   withDatabase(dbPath, (db) => {
     deps?.assertActive?.();
     const query = scopeType === 'scope'
-      ? 'SELECT id, title, type, scope_key, deleted_at FROM memories WHERE deleted_at IS NOT NULL AND scope_key = ? ORDER BY deleted_at DESC, id DESC LIMIT ? OFFSET ?;'
-      : 'SELECT id, title, type, scope_key, deleted_at FROM memories WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, id DESC LIMIT ? OFFSET ?;';
+      ? 'SELECT id, title, type, scope_key, deleted_at FROM memories WHERE deleted_at IS NOT NULL AND superseded_at IS NULL AND scope_key = ? ORDER BY deleted_at DESC, id DESC LIMIT ? OFFSET ?;'
+      : 'SELECT id, title, type, scope_key, deleted_at FROM memories WHERE deleted_at IS NOT NULL AND superseded_at IS NULL ORDER BY deleted_at DESC, id DESC LIMIT ? OFFSET ?;';
 
     const params = scopeType === 'scope'
       ? [scopeKey, pageSize + 1, offset]

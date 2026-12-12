@@ -6,15 +6,17 @@ export function activateSession(
   id: string,
   scopeKey: string,
   kind: 'normal' | 'child',
+  parentSessionId?: string | null,
 ): Session {
   db.prepare(`
-    INSERT INTO sessions (id, scope_key, kind, status, created_at, updated_at)
-    VALUES (?, ?, ?, 'open', datetime('now'), datetime('now'))
+    INSERT INTO sessions (id, scope_key, kind, status, parent_session_id, created_at, updated_at)
+    VALUES (?, ?, ?, 'open', ?, datetime('now'), datetime('now'))
     ON CONFLICT(id) DO UPDATE SET
       status = 'open',
       scope_key = excluded.scope_key,
+      parent_session_id = COALESCE(excluded.parent_session_id, sessions.parent_session_id),
       updated_at = datetime('now');
-  `).run(id, scopeKey, kind);
+  `).run(id, scopeKey, kind, parentSessionId ?? null);
 
   const row = db.prepare('SELECT * FROM sessions WHERE id = ?;').get(id) as unknown as Session;
   return row;
