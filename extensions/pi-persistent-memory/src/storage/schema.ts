@@ -24,8 +24,10 @@ export function initSchema(db: DatabaseSync): void {
     `);
 
     const row = db.prepare('SELECT version FROM schema_meta LIMIT 1;').get() as { version?: number } | undefined;
+    let priorVersion: number | null = null;
     if (row && typeof row.version === 'number') {
-      if (row.version === 1 || row.version === 2) {
+      priorVersion = row.version;
+      if (row.version === 1 || row.version === 2 || row.version === 3) {
         db.prepare(`
           UPDATE schema_meta SET version = ?, updated_at = datetime('now');
         `).run(SCHEMA_VERSION);
@@ -234,7 +236,45 @@ export function initSchema(db: DatabaseSync): void {
         ON memories(scope_key, updated_at);
       CREATE INDEX IF NOT EXISTS idx_user_messages_project_created
         ON user_messages(project_key, created_at);
+      CREATE INDEX IF NOT EXISTS idx_user_messages_session_project
+        ON user_messages(session_id, project_key, id);
+
+      CREATE TABLE IF NOT EXISTS workflow_archive_prompts (
+        prompt_id INTEGER PRIMARY KEY REFERENCES user_messages(id) ON DELETE CASCADE,
+        archive_id INTEGER NOT NULL REFERENCES workflow_archives(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_workflow_archive_prompts_archive
+        ON workflow_archive_prompts(archive_id);
     `);
+
+    if (priorVersion !== null && priorVersion < 4) {
+      const existingArchives = db.prepare(
+        'SELECT id, linked_prompt_ids_json FROM workflow_archives ORDER BY id ASC;',
+      ).all() as Array<{ id: number; linked_prompt_ids_json: string }>;
+
+      const insertClaim = db.prepare(`
+        INSERT OR IGNORE INTO workflow_archive_prompts (prompt_id, archive_id)
+        SELECT ?, ? WHERE EXISTS (SELECT 1 FROM user_messages WHERE id = ?);
+      `);
+
+      for (const archive of existingArchives) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(archive.linked_prompt_ids_json);
+        } catch {
+          continue;
+        }
+        if (!Array.isArray(parsed)) {
+          continue;
+        }
+        for (const item of parsed) {
+          if (typeof item === 'number' && Number.isSafeInteger(item) && item > 0) {
+            insertClaim.run(item, archive.id, item);
+          }
+        }
+      }
+    }
 
     db.exec('COMMIT;');
   } catch (error) {

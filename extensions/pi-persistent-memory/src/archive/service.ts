@@ -53,6 +53,7 @@ import {
   prepareDirectMarkdown,
   readPlannedChangeDir,
   validateCommitFormat,
+  validatePromptClaimOptions,
 } from './source.ts';
 import {
   computeArchiveDatasetFingerprint,
@@ -164,6 +165,20 @@ export async function saveAndIndexWorkflowArchive(
     throw new Error("invalid_parameter: 'summary' must be a non-empty string");
   }
 
+  const claimOptions = validatePromptClaimOptions(input.promptScope, input.sessionIds);
+
+  let promptSessionIds: string[] | undefined;
+  if (claimOptions.promptScope === 'session') {
+    if (claimOptions.sessionIds !== undefined) {
+      promptSessionIds = claimOptions.sessionIds;
+    } else {
+      const effectivePromptSessionId = isNonEmptyText(input.promptSessionId)
+        ? input.promptSessionId
+        : sessionId;
+      promptSessionIds = [effectivePromptSessionId];
+    }
+  }
+
   const commitSha = validateCommitFormat(input.commitSha);
 
   const sourcePayload = hasChangeDir
@@ -230,6 +245,8 @@ export async function saveAndIndexWorkflowArchive(
       startedAt: startedParsed.sqliteUtc,
       finishedAt: finishedParsed.sqliteUtc,
       sessionId,
+      promptScope: claimOptions.promptScope,
+      promptSessionIds,
     });
   });
 

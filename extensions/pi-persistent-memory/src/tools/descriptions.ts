@@ -50,7 +50,7 @@ export const HISTORY_TOOL_DESCRIPTION =
 
 export const ARCHIVE_TOOL_DESCRIPTION =
   'Persist and query isolated workflow-archive traceability records (separate from memory_search). ' +
-  'action="save" supports two mutually exclusive modes: Planned Workflow via change_dir (workflow_type="planned", auto-derived slug and started_at) or Direct Orchestrator via markdown_content + slug (workflow_type="direct", synthetic direct.md manifest, optional started_at else finished_at); both require non-empty summary (for 384-d summary-only vectors) and a verified Git commit, automatically linking project memories and user prompts within [started_at, finished_at]. ' +
+  'action="save" supports two mutually exclusive modes: Planned Workflow via change_dir (workflow_type="planned", auto-derived slug and started_at) or Direct Orchestrator via markdown_content + slug (workflow_type="direct", synthetic direct.md manifest, optional started_at else finished_at); both require non-empty summary (for 384-d summary-only vectors) and a verified Git commit, linking project memories within [started_at, finished_at] and exclusively claiming unclaimed project user prompts 1-to-1 via prompt_scope="session" (default: current session or optional session_ids) or historical prompt_scope="window" fallback ([started_at, finished_at]). ' +
   'action="search" queries isolated archives (hybrid default, semantic, fts5 over slug/summary/full Markdown); action="list" browses reverse-chronologically with optional slug, commit, workflow_type, and global filters; action="get" returns metadata and bounded 6 KiB paginated full Markdown; action="reindex" retries pending summary-only embeddings.';
 
 // Pi core and lean subagents consume these only for active, allowlisted tools.

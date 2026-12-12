@@ -89,11 +89,11 @@ test('M1-A01: initSchema creates versioned schema idempotently and reports versi
       initSchema(db);
 
       const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
-      assert.equal(meta.version, 3);
+      assert.equal(meta.version, 4);
     });
 
-    // Incompatible version mismatch (0, 4, 99)
-    for (const badVersion of [0, 4, 99]) {
+    // Incompatible version mismatch (0, 5, 99)
+    for (const badVersion of [0, 5, 99]) {
       withDatabase(dbPath, (db) => {
         db.prepare('UPDATE schema_meta SET version = ?;').run(badVersion);
         assert.throws(() => {
@@ -155,12 +155,12 @@ test('MINI-001: initSchema upgrades v1 schema to v2 additively preserving existi
       `);
     });
 
-    // 2. Run initSchema which must migrate to v3
+    // 2. Run initSchema which must migrate to v4
     withDatabase(dbPath, (db) => {
       initSchema(db);
 
       const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
-      assert.equal(meta.version, 3);
+      assert.equal(meta.version, 4);
 
       // Verify existing memory is intact
       const mem = db.prepare('SELECT * FROM memories WHERE id = 1;').get() as any;
@@ -174,6 +174,12 @@ test('MINI-001: initSchema upgrades v1 schema to v2 additively preserving existi
       // Verify user_messages_fts exists
       const ftsTable = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='user_messages_fts';").get() as any;
       assert.ok(ftsTable, 'user_messages_fts virtual table must exist');
+
+      // Verify workflow_archive_prompts table exists
+      const claimsTable = db
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='workflow_archive_prompts';")
+        .get() as any;
+      assert.ok(claimsTable, 'workflow_archive_prompts table must exist');
     });
   } finally {
     cleanup();
@@ -592,7 +598,7 @@ test('M1-A01: Concurrent fresh database initialization across multiple workers s
         const journal = db.prepare('PRAGMA journal_mode;').get() as { journal_mode: string };
         assert.equal(journal.journal_mode, 'wal');
         const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
-        assert.equal(meta.version, 3);
+        assert.equal(meta.version, 4);
       });
     } finally {
       cleanup();
@@ -897,16 +903,16 @@ test('M1-A01: openDatabase propagates noncontention errors immediately without r
   assert.ok(elapsed < 1000, `Expected fast failure for noncontention error, got ${elapsed}ms`);
 });
 
-test('MINI-001: Fresh schema v3 initializes isolated workflow archive tables, virtual tables, indexes, and CHECK constraint', () => {
+test('MINI-001: Fresh schema v4 initializes isolated workflow archive tables, prompt claim table, virtual tables, indexes, and CHECK constraint', () => {
   const { dbPath, cleanup } = createTempDb();
   try {
     withDatabase(dbPath, (db) => {
       initSchema(db);
 
       const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
-      assert.equal(meta.version, 3);
+      assert.equal(meta.version, 4);
 
-      // Verify all four isolated archive tables/virtual tables exist
+      // Verify all five isolated archive tables/virtual tables exist
       const tables = db
         .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'workflow_archive%';")
         .all() as Array<{ name: string }>;
@@ -916,11 +922,12 @@ test('MINI-001: Fresh schema v3 initializes isolated workflow archive tables, vi
         'workflow_archive_chunks',
         'workflow_archive_vectors',
         'workflow_archive_fts',
+        'workflow_archive_prompts',
       ]) {
-        assert.ok(tableNames.has(expected), `Expected table ${expected} in schema v3`);
+        assert.ok(tableNames.has(expected), `Expected table ${expected} in schema v4`);
       }
 
-      // Verify supporting indexes exist on workflow_archives, memories, and user_messages
+      // Verify supporting indexes exist on workflow_archives, workflow_archive_prompts, memories, and user_messages
       const allIndexes = db
         .prepare("SELECT name, tbl_name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL;")
         .all() as Array<{ name: string; tbl_name: string; sql: string }>;
@@ -934,6 +941,14 @@ test('MINI-001: Fresh schema v3 initializes isolated workflow archive tables, vi
 
       assert.ok(hasIndexOn('workflow_archives', ['scope_key', 'finished_at']), 'workflow_archives (scope_key, finished_at) index missing');
       assert.ok(hasIndexOn('workflow_archives', ['scope_key', 'workflow_type', 'finished_at']), 'workflow_archives (scope_key, workflow_type, finished_at) index missing');
+      assert.ok(
+        allIndexes.some((idx) => idx.name === 'idx_workflow_archive_prompts_archive' && idx.tbl_name === 'workflow_archive_prompts'),
+        'idx_workflow_archive_prompts_archive index missing',
+      );
+      assert.ok(
+        allIndexes.some((idx) => idx.name === 'idx_user_messages_session_project' && idx.tbl_name === 'user_messages'),
+        'idx_user_messages_session_project index missing',
+      );
       assert.ok(hasIndexOn('memories', ['scope_key', 'created_at']), 'memories (scope_key, created_at) index missing');
       assert.ok(hasIndexOn('memories', ['scope_key', 'updated_at']), 'memories (scope_key, updated_at) index missing');
       assert.ok(hasIndexOn('user_messages', ['project_key', 'created_at']), 'user_messages (project_key, created_at) index missing');
@@ -1029,12 +1044,12 @@ test('MINI-001: initSchema upgrades v2 schema to v3 additively preserving sessio
       `);
     });
 
-    // 2. Run initSchema to migrate v2 -> v3
+    // 2. Run initSchema to migrate v2 -> v4
     withDatabase(dbPath, (db) => {
       initSchema(db);
 
       const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
-      assert.equal(meta.version, 3);
+      assert.equal(meta.version, 4);
 
       const mem = db.prepare('SELECT title, content FROM memories WHERE id = 1;').get() as any;
       assert.equal(mem.title, 'Existing v2 Memory');
@@ -1046,7 +1061,231 @@ test('MINI-001: initSchema upgrades v2 schema to v3 additively preserving sessio
       const archiveTable = db
         .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='workflow_archives';")
         .get() as any;
-      assert.ok(archiveTable, 'workflow_archives must be created during v2->v3 migration');
+      assert.ok(archiveTable, 'workflow_archives must be created during v2->v4 migration');
+
+      const claimsTable = db
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='workflow_archive_prompts';")
+        .get() as any;
+      assert.ok(claimsTable, 'workflow_archive_prompts must be created during v2->v4 migration');
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test('MINI-001: initSchema upgrades v3 to v4 with deterministic backfill, overlap/orphan-FK/malformed-JSON resilience, and steady-state idempotency', () => {
+  const { dbPath, cleanup } = createTempDb();
+  try {
+    // 1. Seed a v3 database with overlapping, orphan, malformed, non-array, and invalid-element linked_prompt_ids_json rows
+    withDatabase(dbPath, (db) => {
+      db.exec(`
+        CREATE TABLE schema_meta (
+          version INTEGER PRIMARY KEY,
+          updated_at TEXT NOT NULL
+        );
+        INSERT INTO schema_meta (version, updated_at) VALUES (3, datetime('now'));
+
+        CREATE TABLE sessions (
+          id TEXT PRIMARY KEY,
+          scope_key TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          status TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          closed_at TEXT
+        );
+
+        CREATE TABLE user_messages (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          session_id TEXT NOT NULL,
+          project_key TEXT NOT NULL,
+          content TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (session_id) REFERENCES sessions(id)
+        );
+
+        CREATE TABLE workflow_archives (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          scope_key TEXT NOT NULL,
+          project_key TEXT,
+          workflow_type TEXT NOT NULL CHECK (workflow_type IN ('planned', 'direct')),
+          slug TEXT NOT NULL,
+          commit_sha TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          artifacts_markdown TEXT NOT NULL,
+          artifacts_manifest_json TEXT NOT NULL,
+          started_at TEXT NOT NULL,
+          finished_at TEXT NOT NULL,
+          linked_memory_ids_json TEXT NOT NULL DEFAULT '[]',
+          linked_prompt_ids_json TEXT NOT NULL DEFAULT '[]',
+          content_version INTEGER NOT NULL DEFAULT 1,
+          indexing_status TEXT NOT NULL DEFAULT 'pending',
+          pending_reason TEXT,
+          session_id TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (session_id) REFERENCES sessions(id)
+        );
+
+        INSERT INTO sessions (id, scope_key, kind, status, created_at, updated_at)
+        VALUES ('sess-v3', '["project","p3"]', 'normal', 'open', datetime('now'), datetime('now'));
+
+        INSERT INTO user_messages (id, session_id, project_key, content, created_at) VALUES
+          (1, 'sess-v3', 'git:/repo-v3', 'Prompt 1', '2026-01-01 10:00:00'),
+          (2, 'sess-v3', 'git:/repo-v3', 'Prompt 2', '2026-01-01 10:01:00'),
+          (3, 'sess-v3', 'git:/repo-v3', 'Prompt 3', '2026-01-01 10:02:00'),
+          (4, 'sess-v3', 'git:/repo-v3', 'Prompt 4', '2026-01-01 10:03:00');
+      `);
+
+      const insertArchive = db.prepare(`
+        INSERT INTO workflow_archives (
+          scope_key, project_key, workflow_type, slug, commit_sha, summary,
+          artifacts_markdown, artifacts_manifest_json, started_at, finished_at,
+          linked_memory_ids_json, linked_prompt_ids_json, content_version,
+          indexing_status, session_id, created_at, updated_at
+        ) VALUES (
+          '["project","p3"]', 'git:/repo-v3', 'direct', ?,
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'Summary',
+          '# Doc', '[]', '2026-01-01 10:00:00', '2026-01-01 11:00:00',
+          '[]', ?, 1, 'indexed', 'sess-v3',
+          datetime('now'), datetime('now')
+        );
+      `);
+
+      insertArchive.run('arch-1', '[1, 2]');
+      insertArchive.run('arch-2-overlap-orphan', '[2, 3, 9999]');
+      insertArchive.run('arch-3-malformed', '{bad-json');
+      insertArchive.run('arch-4-non-array', '{"prompt_id": 4}');
+      insertArchive.run('arch-5-mixed-invalid', '[0, -5, 1.5, "3", null, 4]');
+    });
+
+    // 2. Run initSchema under PRAGMA foreign_keys = ON to migrate v3 -> v4
+    withDatabase(dbPath, (db) => {
+      initSchema(db);
+
+      const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
+      assert.equal(meta.version, 4);
+
+      // Verify deterministic backfill: lowest workflow_archives.id wins overlaps; orphans/malformed/invalid skipped
+      const claims = (
+        db
+          .prepare('SELECT prompt_id, archive_id FROM workflow_archive_prompts ORDER BY prompt_id ASC;')
+          .all() as Array<{ prompt_id: number; archive_id: number }>
+      ).map((r) => ({ prompt_id: r.prompt_id, archive_id: r.archive_id }));
+      assert.deepEqual(claims, [
+        { prompt_id: 1, archive_id: 1 },
+        { prompt_id: 2, archive_id: 1 },
+        { prompt_id: 3, archive_id: 2 },
+        { prompt_id: 4, archive_id: 5 },
+      ]);
+
+      // Verify historical linked_prompt_ids_json values are preserved unchanged
+      const archiveRows = (
+        db
+          .prepare('SELECT id, linked_prompt_ids_json FROM workflow_archives ORDER BY id ASC;')
+          .all() as Array<{ id: number; linked_prompt_ids_json: string }>
+      ).map((r) => ({ id: r.id, linked_prompt_ids_json: r.linked_prompt_ids_json }));
+      assert.deepEqual(archiveRows, [
+        { id: 1, linked_prompt_ids_json: '[1, 2]' },
+        { id: 2, linked_prompt_ids_json: '[2, 3, 9999]' },
+        { id: 3, linked_prompt_ids_json: '{bad-json' },
+        { id: 4, linked_prompt_ids_json: '{"prompt_id": 4}' },
+        { id: 5, linked_prompt_ids_json: '[0, -5, 1.5, "3", null, 4]' },
+      ]);
+
+      // 3. Steady-state v4 idempotency: deleting a claim and re-running initSchema must NOT re-backfill freed claims
+      db.prepare('DELETE FROM workflow_archive_prompts WHERE prompt_id = 1;').run();
+      initSchema(db);
+
+      const claimsAfterReinit = (
+        db
+          .prepare('SELECT prompt_id, archive_id FROM workflow_archive_prompts ORDER BY prompt_id ASC;')
+          .all() as Array<{ prompt_id: number; archive_id: number }>
+      ).map((r) => ({ prompt_id: r.prompt_id, archive_id: r.archive_id }));
+      assert.deepEqual(claimsAfterReinit, [
+        { prompt_id: 2, archive_id: 1 },
+        { prompt_id: 3, archive_id: 2 },
+        { prompt_id: 4, archive_id: 5 },
+      ]);
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test('MINI-001: workflow_archive_prompts enforces PRIMARY KEY exclusivity, FK integrity, and ON DELETE CASCADE', () => {
+  const { dbPath, cleanup } = createTempDb();
+  try {
+    withDatabase(dbPath, (db) => {
+      initSchema(db);
+      activateSession(db, 'sess-cascade', '["project","p-cas"]', 'normal');
+
+      const insertMsg = db.prepare(`
+        INSERT INTO user_messages (session_id, project_key, content, created_at)
+        VALUES ('sess-cascade', 'git:/repo-cas', ?, '2026-01-01 10:00:00');
+      `);
+      const p1 = Number(insertMsg.run('Prompt 1').lastInsertRowid);
+      const p2 = Number(insertMsg.run('Prompt 2').lastInsertRowid);
+      const p3 = Number(insertMsg.run('Prompt 3').lastInsertRowid);
+      const p4Unclaimed = Number(insertMsg.run('Prompt 4 unclaimed').lastInsertRowid);
+
+      const insertArch = db.prepare(`
+        INSERT INTO workflow_archives (
+          scope_key, project_key, workflow_type, slug, commit_sha, summary,
+          artifacts_markdown, artifacts_manifest_json, started_at, finished_at,
+          linked_memory_ids_json, linked_prompt_ids_json, content_version,
+          indexing_status, session_id, created_at, updated_at
+        ) VALUES (
+          '["project","p-cas"]', 'git:/repo-cas', 'direct', ?,
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'Summary',
+          '# Doc', '[]', '2026-01-01 10:00:00', '2026-01-01 11:00:00',
+          '[]', '[]', 1, 'indexed', 'sess-cascade',
+          datetime('now'), datetime('now')
+        );
+      `);
+      const a1 = Number(insertArch.run('arch-cas-1').lastInsertRowid);
+      const a2 = Number(insertArch.run('arch-cas-2').lastInsertRowid);
+
+      const insertClaim = db.prepare('INSERT INTO workflow_archive_prompts (prompt_id, archive_id) VALUES (?, ?);');
+      insertClaim.run(p1, a1);
+      insertClaim.run(p2, a1);
+      insertClaim.run(p3, a2);
+
+      // PRIMARY KEY prevents double-claiming the same prompt across archives
+      assert.throws(() => {
+        insertClaim.run(p1, a2);
+      }, /UNIQUE constraint failed|PRIMARY KEY constraint failed/i);
+
+      // Foreign keys prevent orphan prompt_id or archive_id
+      assert.throws(() => {
+        insertClaim.run(999999, a1);
+      }, /FOREIGN KEY constraint failed/i);
+      assert.throws(() => {
+        insertClaim.run(p4Unclaimed, 999999);
+      }, /FOREIGN KEY constraint failed/i);
+
+      // ON DELETE CASCADE from user_messages removes only p1's claim
+      db.prepare('DELETE FROM user_messages WHERE id = ?;').run(p1);
+      const afterMsgDelete = (
+        db
+          .prepare('SELECT prompt_id, archive_id FROM workflow_archive_prompts ORDER BY prompt_id ASC;')
+          .all() as Array<{ prompt_id: number; archive_id: number }>
+      ).map((r) => ({ prompt_id: r.prompt_id, archive_id: r.archive_id }));
+      assert.deepEqual(afterMsgDelete, [
+        { prompt_id: p2, archive_id: a1 },
+        { prompt_id: p3, archive_id: a2 },
+      ]);
+
+      // ON DELETE CASCADE from workflow_archives removes a1's remaining claims while preserving a2's claims
+      db.prepare('DELETE FROM workflow_archives WHERE id = ?;').run(a1);
+      const afterArchDelete = (
+        db
+          .prepare('SELECT prompt_id, archive_id FROM workflow_archive_prompts ORDER BY prompt_id ASC;')
+          .all() as Array<{ prompt_id: number; archive_id: number }>
+      ).map((r) => ({ prompt_id: r.prompt_id, archive_id: r.archive_id }));
+      assert.deepEqual(afterArchDelete, [
+        { prompt_id: p3, archive_id: a2 },
+      ]);
     });
   } finally {
     cleanup();

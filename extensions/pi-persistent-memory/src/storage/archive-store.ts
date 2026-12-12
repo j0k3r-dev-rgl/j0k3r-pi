@@ -32,17 +32,41 @@ export function createWorkflowArchiveAtomic(
 
     let linkedPromptIds: number[] = [];
     if (input.projectKey !== null) {
-      const linkedPromptRows = db.prepare(`
-        SELECT id FROM user_messages
-        WHERE project_key = ?
-          AND created_at BETWEEN ? AND ?
-        ORDER BY id ASC;
-      `).all(
-        input.projectKey,
-        input.startedAt,
-        input.finishedAt,
-      ) as Array<{ id: number }>;
-      linkedPromptIds = linkedPromptRows.map((row) => Number(row.id));
+      const promptScope = input.promptScope ?? 'session';
+      if (promptScope === 'window') {
+        const linkedPromptRows = db.prepare(`
+          SELECT m.id FROM user_messages m
+          WHERE m.project_key = ?
+            AND m.created_at BETWEEN ? AND ?
+            AND NOT EXISTS (
+              SELECT 1 FROM workflow_archive_prompts p WHERE p.prompt_id = m.id
+            )
+          ORDER BY m.id ASC;
+        `).all(
+          input.projectKey,
+          input.startedAt,
+          input.finishedAt,
+        ) as Array<{ id: number }>;
+        linkedPromptIds = linkedPromptRows.map((row) => Number(row.id));
+      } else {
+        const targetSessionIds = input.promptSessionIds && input.promptSessionIds.length > 0
+          ? input.promptSessionIds
+          : [input.sessionId];
+        const placeholders = targetSessionIds.map(() => '?').join(', ');
+        const linkedPromptRows = db.prepare(`
+          SELECT m.id FROM user_messages m
+          WHERE m.project_key = ?
+            AND m.session_id IN (${placeholders})
+            AND NOT EXISTS (
+              SELECT 1 FROM workflow_archive_prompts p WHERE p.prompt_id = m.id
+            )
+          ORDER BY m.id ASC;
+        `).all(
+          input.projectKey,
+          ...targetSessionIds,
+        ) as Array<{ id: number }>;
+        linkedPromptIds = linkedPromptRows.map((row) => Number(row.id));
+      }
     }
 
     const created = db.prepare(`
@@ -84,6 +108,16 @@ export function createWorkflowArchiveAtomic(
       JSON.stringify(linkedPromptIds),
       input.sessionId,
     ) as unknown as WorkflowArchiveRecord;
+
+    if (linkedPromptIds.length > 0) {
+      const insertClaim = db.prepare(`
+        INSERT INTO workflow_archive_prompts (prompt_id, archive_id)
+        VALUES (?, ?);
+      `);
+      for (const promptId of linkedPromptIds) {
+        insertClaim.run(promptId, created.id);
+      }
+    }
 
     db.prepare(`
       INSERT INTO workflow_archive_fts (rowid, slug, summary, artifacts_markdown)

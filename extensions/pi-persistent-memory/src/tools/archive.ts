@@ -15,6 +15,7 @@ import {
 } from '../archive/service.ts';
 import {
   isNonEmptyText,
+  validatePromptClaimOptions,
   verifyGitCommit,
 } from '../archive/source.ts';
 import type {
@@ -35,6 +36,8 @@ const ALLOWED_ARCHIVE_KEYS = new Set<string>([
   'slug',
   'started_at',
   'finished_at',
+  'prompt_scope',
+  'session_ids',
   'query',
   'mode',
   'id',
@@ -199,6 +202,12 @@ export async function executeArchiveTool(
         return formatErrorResult("invalid_parameter: 'summary' is required and must be a non-empty string for action 'save'");
       }
 
+      const claimOptions = validatePromptClaimOptions(args.prompt_scope, args.session_ids);
+      const promptSessionId =
+        opCtx.isChild && isNonEmptyText(opCtx.invokingParentSessionId)
+          ? opCtx.invokingParentSessionId
+          : opCtx.sessionId;
+
       const cwd = opCtx.cwd ?? process.cwd();
       const canonicalCommitSha = verifyGitCommit(args.commit, cwd);
 
@@ -214,6 +223,9 @@ export async function executeArchiveTool(
           slug: args.slug,
           startedAt: args.started_at,
           finishedAt: args.finished_at,
+          promptScope: claimOptions.promptScope,
+          sessionIds: claimOptions.sessionIds,
+          promptSessionId,
           cwd,
         },
         {
@@ -294,6 +306,8 @@ export async function executeArchiveTool(
         'slug',
         'started_at',
         'finished_at',
+        'prompt_scope',
+        'session_ids',
         'id',
       ]);
       if (forbiddenErr) return formatErrorResult(forbiddenErr);
@@ -343,6 +357,8 @@ export async function executeArchiveTool(
         'slug',
         'started_at',
         'finished_at',
+        'prompt_scope',
+        'session_ids',
         'query',
         'mode',
         'limit',
@@ -379,6 +395,8 @@ export async function executeArchiveTool(
         'summary',
         'started_at',
         'finished_at',
+        'prompt_scope',
+        'session_ids',
         'query',
         'mode',
         'id',
@@ -423,6 +441,8 @@ export async function executeArchiveTool(
         'slug',
         'started_at',
         'finished_at',
+        'prompt_scope',
+        'session_ids',
         'query',
         'mode',
         'limit',

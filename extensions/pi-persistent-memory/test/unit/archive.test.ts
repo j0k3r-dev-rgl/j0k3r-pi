@@ -158,18 +158,28 @@ function createOpCtx(
   dbPath: string,
   cwd: string,
   scope: Scope,
-  options?: { sessionId?: string; client?: OfflineE5Client; signal?: AbortSignal },
+  options?: {
+    sessionId?: string;
+    client?: OfflineE5Client;
+    signal?: AbortSignal;
+    isChild?: boolean;
+    invokingParentSessionId?: string | null;
+  },
 ): OperationContext {
   const sessionId = options?.sessionId ?? 'sess-archive-1';
   const scopeKey = encodeScope(scope);
+  const isChild = options?.isChild ?? false;
   withDatabase(dbPath, (db) => {
-    activateSession(db, sessionId, scopeKey, 'normal');
+    activateSession(db, sessionId, scopeKey, isChild ? 'child' : 'normal');
   });
   return {
     sessionId,
     scope,
     scopeKey,
-    isChild: false,
+    isChild,
+    ...(options?.invokingParentSessionId !== undefined
+      ? { invokingParentSessionId: options.invokingParentSessionId }
+      : {}),
     cwd,
     signal: options?.signal ?? new AbortController().signal,
     assertActive: () => {},
@@ -207,6 +217,8 @@ test('MINI-003: memory_archive is always-active with flat strict TypeBox schema 
     'slug',
     'started_at',
     'finished_at',
+    'prompt_scope',
+    'session_ids',
     'query',
     'mode',
     'id',
@@ -226,6 +238,12 @@ test('MINI-003: memory_archive is always-active with flat strict TypeBox schema 
   assert.equal(validator.Check({ action: 'list' }), true);
   assert.equal(validator.Check({ action: 'list', workflow_type: 'planned' }), true);
   assert.equal(validator.Check({ action: 'list', workflow_type: 'direct' }), true);
+  assert.equal(validator.Check({ action: 'save', prompt_scope: 'session' }), true);
+  assert.equal(validator.Check({ action: 'save', prompt_scope: 'window' }), true);
+  assert.equal(validator.Check({ action: 'save', prompt_scope: 'session', session_ids: ['sess-1', 'sess-2'] }), true);
+  assert.equal(validator.Check({ action: 'save', prompt_scope: 'invalid' }), false);
+  assert.equal(validator.Check({ action: 'save', session_ids: [] }), false);
+  assert.equal(validator.Check({ action: 'save', session_ids: [123] }), false);
   assert.equal(validator.Check({ action: 'list', unexpected_extra_prop: true }), false);
 });
 
@@ -493,6 +511,7 @@ test('MINI-001: UTC normalization links exact boundary memories (created_at/upda
         commit: fx.commitSha,
         started_at: '2026-07-01T12:00:00.000+02:00', // -> 2026-07-01 10:00:00 UTC
         finished_at: '2026-07-01T11:00:00.999Z',     // -> 2026-07-01 11:00:00 UTC
+        prompt_scope: 'window',
       },
       undefined,
       undefined,
@@ -517,7 +536,17 @@ test('MINI-001: UTC normalization links exact boundary memories (created_at/upda
     assert.ok(!d.linked_prompt_ids.includes(promptAfter));
     assert.ok(!d.linked_prompt_ids.includes(promptForeign));
 
-    // Global scope: records project_key = null, linked_prompt_ids = [], and surfaces a visible warning
+    withDatabase(fx.dbPath, (db) => {
+      const claimRows = db
+        .prepare('SELECT prompt_id FROM workflow_archive_prompts WHERE archive_id = ? ORDER BY prompt_id ASC;')
+        .all(d.id) as Array<{ prompt_id: number }>;
+      assert.deepEqual(
+        claimRows.map((r) => r.prompt_id),
+        [promptAtStart, promptAtEnd].sort((a, b) => a - b),
+      );
+    });
+
+    // Global scope: records project_key = null, linked_prompt_ids = [], zero claims, and surfaces a visible warning
     const globalCtx = createOpCtx(fx.dbPath, fx.repoDir, { kind: 'global' }, { sessionId: 'sess-global-arch' });
     const globalRes = await archiveTool.execute(
       'call-link-global',
@@ -542,6 +571,10 @@ test('MINI-001: UTC normalization links exact boundary memories (created_at/upda
       const row = db.prepare('SELECT project_key, linked_prompt_ids_json FROM workflow_archives WHERE id = ?;').get(gd.id) as any;
       assert.equal(row.project_key, null);
       assert.deepEqual(JSON.parse(row.linked_prompt_ids_json), []);
+      const globalClaims = (
+        db.prepare('SELECT COUNT(*) AS c FROM workflow_archive_prompts WHERE archive_id = ?;').get(gd.id) as any
+      ).c;
+      assert.equal(globalClaims, 0);
     });
   } finally {
     fx.cleanup();
@@ -1363,6 +1396,29 @@ test('MINI-001/002/003: BVA, invalid inputs, symlink rejection, oversized payloa
       { label: 'markdown_content forbidden on reindex', params: { action: 'reindex', markdown_content: '# nope' } },
       { label: 'workflow_type forbidden on reindex', params: { action: 'reindex', workflow_type: 'planned' } },
       { label: 'non-positive id=0 on reindex', params: { action: 'reindex', id: 0 } },
+      // MINI-003: prompt_scope & session_ids validation on save and forbidden on non-save actions
+      { label: 'invalid prompt_scope enum on save', params: { action: 'save', markdown_content: '# X', slug: 's1', summary: 'Valid', commit: fx.commitSha, prompt_scope: 'all' }, errorPattern: /invalid_parameter:/i },
+      { label: 'whitespace prompt_scope on save', params: { action: 'save', markdown_content: '# X', slug: 's1', summary: 'Valid', commit: fx.commitSha, prompt_scope: '   ' }, errorPattern: /invalid_parameter:/i },
+      { label: 'unicode whitespace prompt_scope on save', params: { action: 'save', markdown_content: '# X', slug: 's1', summary: 'Valid', commit: fx.commitSha, prompt_scope: '\u00A0' }, errorPattern: /invalid_parameter:/i },
+      { label: 'non-string prompt_scope on save', params: { action: 'save', markdown_content: '# X', slug: 's1', summary: 'Valid', commit: fx.commitSha, prompt_scope: 123 }, errorPattern: /invalid_parameter:/i },
+      { label: 'prompt_scope=window combined with session_ids', params: { action: 'save', markdown_content: '# X', slug: 's1', summary: 'Valid', commit: fx.commitSha, prompt_scope: 'window', session_ids: ['sess-1'] }, errorPattern: /invalid_parameter:/i },
+      { label: 'session_ids non-array string', params: { action: 'save', markdown_content: '# X', slug: 's1', summary: 'Valid', commit: fx.commitSha, session_ids: 'sess-1' }, errorPattern: /invalid_parameter:/i },
+      { label: 'session_ids empty array', params: { action: 'save', markdown_content: '# X', slug: 's1', summary: 'Valid', commit: fx.commitSha, session_ids: [] }, errorPattern: /invalid_parameter:/i },
+      { label: 'session_ids non-string element', params: { action: 'save', markdown_content: '# X', slug: 's1', summary: 'Valid', commit: fx.commitSha, session_ids: [123] }, errorPattern: /invalid_parameter:/i },
+      { label: 'session_ids empty string element', params: { action: 'save', markdown_content: '# X', slug: 's1', summary: 'Valid', commit: fx.commitSha, session_ids: [''] }, errorPattern: /invalid_parameter:/i },
+      { label: 'session_ids ASCII whitespace element', params: { action: 'save', markdown_content: '# X', slug: 's1', summary: 'Valid', commit: fx.commitSha, session_ids: ['   '] }, errorPattern: /invalid_parameter:/i },
+      { label: 'session_ids Unicode whitespace element', params: { action: 'save', markdown_content: '# X', slug: 's1', summary: 'Valid', commit: fx.commitSha, session_ids: ['\u00A0\t\n'] }, errorPattern: /invalid_parameter:/i },
+      { label: 'session_ids leading whitespace padded', params: { action: 'save', markdown_content: '# X', slug: 's1', summary: 'Valid', commit: fx.commitSha, session_ids: [' sess-1'] }, errorPattern: /invalid_parameter:/i },
+      { label: 'session_ids trailing whitespace padded', params: { action: 'save', markdown_content: '# X', slug: 's1', summary: 'Valid', commit: fx.commitSha, session_ids: ['sess-1 '] }, errorPattern: /invalid_parameter:/i },
+      { label: 'session_ids duplicate values', params: { action: 'save', markdown_content: '# X', slug: 's1', summary: 'Valid', commit: fx.commitSha, session_ids: ['sess-1', 'sess-1'] }, errorPattern: /invalid_parameter:/i },
+      { label: 'prompt_scope forbidden on search', params: { action: 'search', query: 'abc', prompt_scope: 'session' }, errorPattern: /invalid_parameter:/i },
+      { label: 'session_ids forbidden on search', params: { action: 'search', query: 'abc', session_ids: ['sess-1'] }, errorPattern: /invalid_parameter:/i },
+      { label: 'prompt_scope forbidden on get', params: { action: 'get', id: 1, prompt_scope: 'window' }, errorPattern: /invalid_parameter:/i },
+      { label: 'session_ids forbidden on get', params: { action: 'get', id: 1, session_ids: ['sess-1'] }, errorPattern: /invalid_parameter:/i },
+      { label: 'prompt_scope forbidden on list', params: { action: 'list', prompt_scope: 'session' }, errorPattern: /invalid_parameter:/i },
+      { label: 'session_ids forbidden on list', params: { action: 'list', session_ids: ['sess-1'] }, errorPattern: /invalid_parameter:/i },
+      { label: 'prompt_scope forbidden on reindex', params: { action: 'reindex', prompt_scope: 'window' }, errorPattern: /invalid_parameter:/i },
+      { label: 'session_ids forbidden on reindex', params: { action: 'reindex', session_ids: ['sess-1'] }, errorPattern: /invalid_parameter:/i },
     ];
 
     for (const tc of invalidSaveCases) {
@@ -1379,11 +1435,475 @@ test('MINI-001/002/003: BVA, invalid inputs, symlink rejection, oversized payloa
       }
     }
 
-    // Verify ZERO rows were written to workflow_archives
+    // Verify ZERO rows were written to workflow_archives or workflow_archive_prompts
     withDatabase(fx.dbPath, (db) => {
       const count = (db.prepare('SELECT COUNT(*) AS c FROM workflow_archives;').get() as any).c;
       assert.equal(count, 0, 'Rejected save calls must leave zero rows in workflow_archives');
+      const claimCount = (db.prepare('SELECT COUNT(*) AS c FROM workflow_archive_prompts;').get() as any).c;
+      assert.equal(claimCount, 0, 'Rejected save calls must leave zero rows in workflow_archive_prompts');
     });
+  } finally {
+    fx.cleanup();
+  }
+});
+
+// ============================================================================
+// MINI-002: Exclusive 1-to-1 Session-Scoped Prompt Claiming, Child Lease,
+//           Multi-Session session_ids, and Cross-Mode Window Exclusivity
+// ============================================================================
+
+test('MINI-002: Default session claiming captures pre-window and same-session /reload prompts with sequential 1-to-1 exclusivity and project isolation', async () => {
+  const fx = createArchiveFixture();
+  try {
+    const scope: Scope = { kind: 'project', project: 'proj-sess-claim' };
+    const opCtx = createOpCtx(fx.dbPath, fx.repoDir, scope, { sessionId: 'sess-main-reload' });
+    const projectKey = resolveHistoryProjectKey(fx.repoDir);
+    const foreignProjectKey = 'git:/foreign/isolated-repo';
+    const archiveTool = getArchiveTool();
+
+    let pPreWindow = 0;
+    let pInWindow = 0;
+    let pPostReloadSameSession = 0;
+    let pOtherSession = 0;
+    let pForeignProjectSameSession = 0;
+
+    withDatabase(fx.dbPath, (db) => {
+      activateSession(db, 'sess-other-same-proj', opCtx.scopeKey, 'normal');
+
+      const insertPrompt = (content: string, pKey: string, sess: string, createdAt: string): number => {
+        const msg = createUserMessage(db, { sessionId: sess, projectKey: pKey, content });
+        db.prepare('UPDATE user_messages SET created_at = ? WHERE id = ?;').run(createdAt, msg.id);
+        return msg.id;
+      };
+
+      // Prompts in current session spanning before started_at, inside window, and after finished_at (/reload continuity)
+      pPreWindow = insertPrompt('Pre-window prompt', projectKey, opCtx.sessionId, '2026-07-01 07:00:00');
+      pInWindow = insertPrompt('In-window prompt', projectKey, opCtx.sessionId, '2026-07-01 10:30:00');
+      pPostReloadSameSession = insertPrompt('Post-reload same session prompt', projectKey, opCtx.sessionId, '2026-07-01 12:45:00');
+      // Prompt in another session in same project (must NOT be claimed by default session mode)
+      pOtherSession = insertPrompt('Other session prompt', projectKey, 'sess-other-same-proj', '2026-07-01 10:20:00');
+      // Prompt sharing exact same session_id but belonging to a foreign project (must NOT be claimed)
+      pForeignProjectSameSession = insertPrompt('Foreign project prompt', foreignProjectKey, opCtx.sessionId, '2026-07-01 10:25:00');
+    });
+
+    // Save 1 (default mode: prompt_scope omitted, session_ids omitted)
+    const save1 = await archiveTool.execute(
+      'call-sess-1',
+      {
+        action: 'save',
+        markdown_content: '# Task 1\n\nBody.',
+        slug: 'sess-claim-1',
+        summary: 'First sequential session-scoped archive',
+        commit: fx.commitSha,
+        started_at: '2026-07-01 10:00:00',
+        finished_at: '2026-07-01 11:00:00',
+      },
+      undefined,
+      undefined,
+      opCtx as any,
+    );
+    assert.equal(save1.isError, false, `Unexpected error: ${resultText(save1)}`);
+    const d1 = save1.details as any;
+    const expectedFirst = [pPreWindow, pInWindow, pPostReloadSameSession];
+    assert.deepEqual(d1.linked_prompt_ids, expectedFirst);
+    assert.ok(!d1.linked_prompt_ids.includes(pOtherSession));
+    assert.ok(!d1.linked_prompt_ids.includes(pForeignProjectSameSession));
+
+    // Verify identical sorted IDs in workflow_archive_prompts, linked_prompt_ids_json, and get detail
+    withDatabase(fx.dbPath, (db) => {
+      const claimRows = db
+        .prepare('SELECT prompt_id FROM workflow_archive_prompts WHERE archive_id = ? ORDER BY prompt_id ASC;')
+        .all(d1.id) as Array<{ prompt_id: number }>;
+      assert.deepEqual(claimRows.map((r) => r.prompt_id), expectedFirst);
+
+      const archRow = db
+        .prepare('SELECT linked_prompt_ids_json FROM workflow_archives WHERE id = ?;')
+        .get(d1.id) as { linked_prompt_ids_json: string };
+      assert.deepEqual(JSON.parse(archRow.linked_prompt_ids_json), expectedFirst);
+    });
+
+    const get1 = await archiveTool.execute('call-sess-get-1', { action: 'get', id: d1.id }, undefined, undefined, opCtx as any);
+    assert.equal(get1.isError, false);
+    assert.deepEqual((get1.details as any).linked_prompt_ids, expectedFirst);
+
+    // Add 2 new prompts after Save 1 (same session)
+    let pNext1 = 0;
+    let pNext2 = 0;
+    withDatabase(fx.dbPath, (db) => {
+      pNext1 = createUserMessage(db, { sessionId: opCtx.sessionId, projectKey, content: 'Second task prompt 1' }).id;
+      pNext2 = createUserMessage(db, { sessionId: opCtx.sessionId, projectKey, content: 'Second task prompt 2' }).id;
+    });
+
+    // Save 2: claims ONLY the 2 newly added prompts (1-to-1 exclusivity)
+    const save2 = await archiveTool.execute(
+      'call-sess-2',
+      {
+        action: 'save',
+        markdown_content: '# Task 2\n\nBody.',
+        slug: 'sess-claim-2',
+        summary: 'Second sequential session-scoped archive',
+        commit: fx.secondCommitSha,
+      },
+      undefined,
+      undefined,
+      opCtx as any,
+    );
+    assert.equal(save2.isError, false, `Unexpected error: ${resultText(save2)}`);
+    const d2 = save2.details as any;
+    assert.deepEqual(d2.linked_prompt_ids, [pNext1, pNext2]);
+
+    // Save 3: no new prompts -> claims [] and inserts zero rows into workflow_archive_prompts
+    const save3 = await archiveTool.execute(
+      'call-sess-3',
+      {
+        action: 'save',
+        markdown_content: '# Task 3\n\nBody.',
+        slug: 'sess-claim-3',
+        summary: 'Third sequential archive with no new prompts',
+        commit: fx.secondCommitSha,
+      },
+      undefined,
+      undefined,
+      opCtx as any,
+    );
+    assert.equal(save3.isError, false, `Unexpected error: ${resultText(save3)}`);
+    const d3 = save3.details as any;
+    assert.deepEqual(d3.linked_prompt_ids, []);
+
+    withDatabase(fx.dbPath, (db) => {
+      const claims = (
+        db
+          .prepare('SELECT prompt_id, archive_id FROM workflow_archive_prompts ORDER BY prompt_id ASC;')
+          .all() as Array<{ prompt_id: number; archive_id: number }>
+      ).map((r) => ({ prompt_id: r.prompt_id, archive_id: r.archive_id }));
+      assert.deepEqual(claims, [
+        { prompt_id: pPreWindow, archive_id: d1.id },
+        { prompt_id: pInWindow, archive_id: d1.id },
+        { prompt_id: pPostReloadSameSession, archive_id: d1.id },
+        { prompt_id: pNext1, archive_id: d2.id },
+        { prompt_id: pNext2, archive_id: d2.id },
+      ]);
+    });
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('MINI-002: Child lease resolves default prompt claims via invokingParentSessionId, falls back when absent, and honors explicit session_ids override', async () => {
+  const fx = createArchiveFixture();
+  try {
+    const scope: Scope = { kind: 'project', project: 'proj-child-claim' };
+    const scopeKey = encodeScope(scope);
+    const projectKey = resolveHistoryProjectKey(fx.repoDir);
+    const archiveTool = getArchiveTool();
+
+    let pParent1 = 0;
+    let pParent2 = 0;
+    let pOverride1 = 0;
+    let pChildOwn = 0;
+
+    withDatabase(fx.dbPath, (db) => {
+      activateSession(db, 'sess-parent-lease', scopeKey, 'normal');
+      activateSession(db, 'sess-override-target', scopeKey, 'normal');
+      activateSession(db, 'sess-child-no-parent', scopeKey, 'child');
+
+      pParent1 = createUserMessage(db, { sessionId: 'sess-parent-lease', projectKey, content: 'Parent prompt 1' }).id;
+      pParent2 = createUserMessage(db, { sessionId: 'sess-parent-lease', projectKey, content: 'Parent prompt 2' }).id;
+      pOverride1 = createUserMessage(db, { sessionId: 'sess-override-target', projectKey, content: 'Override prompt' }).id;
+      pChildOwn = createUserMessage(db, { sessionId: 'sess-child-no-parent', projectKey, content: 'Child own fallback prompt' }).id;
+    });
+
+    // 1. Child with invokingParentSessionId claims parent prompts while recording child session_id in workflow_archives
+    const childCtx = createOpCtx(fx.dbPath, fx.repoDir, scope, {
+      sessionId: 'sess-child-with-parent',
+      isChild: true,
+      invokingParentSessionId: 'sess-parent-lease',
+    });
+    const res1 = await archiveTool.execute(
+      'call-child-1',
+      {
+        action: 'save',
+        markdown_content: '# Child Archive\n\nBody.',
+        slug: 'child-parent-claim',
+        summary: 'Child save claiming parent session prompts',
+        commit: fx.commitSha,
+      },
+      undefined,
+      undefined,
+      childCtx as any,
+    );
+    assert.equal(res1.isError, false, `Unexpected error: ${resultText(res1)}`);
+    const d1 = res1.details as any;
+    assert.deepEqual(d1.linked_prompt_ids, [pParent1, pParent2]);
+
+    withDatabase(fx.dbPath, (db) => {
+      const row = db.prepare('SELECT session_id FROM workflow_archives WHERE id = ?;').get(d1.id) as { session_id: string };
+      assert.equal(row.session_id, 'sess-child-with-parent', 'workflow_archives.session_id must record invoking child sessionId');
+    });
+
+    // 2. Child with null/empty invokingParentSessionId falls back cleanly to opCtx.sessionId without crashing
+    const childNoParentCtx = createOpCtx(fx.dbPath, fx.repoDir, scope, {
+      sessionId: 'sess-child-no-parent',
+      isChild: true,
+      invokingParentSessionId: null,
+    });
+    const res2 = await archiveTool.execute(
+      'call-child-2',
+      {
+        action: 'save',
+        markdown_content: '# Child Fallback\n\nBody.',
+        slug: 'child-fallback-claim',
+        summary: 'Child save without invokingParentSessionId',
+        commit: fx.commitSha,
+      },
+      undefined,
+      undefined,
+      childNoParentCtx as any,
+    );
+    assert.equal(res2.isError, false, `Unexpected error: ${resultText(res2)}`);
+    assert.deepEqual((res2.details as any).linked_prompt_ids, [pChildOwn]);
+
+    // 3. Explicit session_ids overrides child's default invokingParentSessionId
+    let pParent3 = 0;
+    withDatabase(fx.dbPath, (db) => {
+      pParent3 = createUserMessage(db, { sessionId: 'sess-parent-lease', projectKey, content: 'Parent prompt 3' }).id;
+    });
+    const res3 = await archiveTool.execute(
+      'call-child-3',
+      {
+        action: 'save',
+        markdown_content: '# Child Override\n\nBody.',
+        slug: 'child-override-claim',
+        summary: 'Child save with explicit session_ids override',
+        commit: fx.secondCommitSha,
+        session_ids: ['sess-override-target'],
+      },
+      undefined,
+      undefined,
+      childCtx as any,
+    );
+    assert.equal(res3.isError, false, `Unexpected error: ${resultText(res3)}`);
+    const d3 = res3.details as any;
+    assert.deepEqual(d3.linked_prompt_ids, [pOverride1]);
+    assert.ok(!d3.linked_prompt_ids.includes(pParent3));
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('MINI-002: Opt-in session_ids claims unclaimed prompts across listed sessions, ignores unknown sessions, and enforces project isolation', async () => {
+  const fx = createArchiveFixture();
+  try {
+    const scope: Scope = { kind: 'project', project: 'proj-multi-sess' };
+    const scopeKey = encodeScope(scope);
+    const projectKey = resolveHistoryProjectKey(fx.repoDir);
+    const foreignProjectKey = 'git:/foreign/multi-sess-other';
+    const ctxA = createOpCtx(fx.dbPath, fx.repoDir, scope, { sessionId: 'sess-multi-A' });
+    const ctxC = createOpCtx(fx.dbPath, fx.repoDir, scope, { sessionId: 'sess-multi-C' });
+    const archiveTool = getArchiveTool();
+
+    let pA1 = 0;
+    let pA2 = 0;
+    let pB1 = 0;
+    let pBForeign = 0;
+    let pC1 = 0;
+
+    withDatabase(fx.dbPath, (db) => {
+      activateSession(db, 'sess-multi-B', scopeKey, 'normal');
+      pA1 = createUserMessage(db, { sessionId: 'sess-multi-A', projectKey, content: 'Session A claimed first' }).id;
+    });
+
+    // Claim pA1 first
+    const preSave = await archiveTool.execute(
+      'call-multi-pre',
+      {
+        action: 'save',
+        markdown_content: '# Pre\n\nBody.',
+        slug: 'multi-pre-claim',
+        summary: 'Pre-claim pA1',
+        commit: fx.commitSha,
+      },
+      undefined,
+      undefined,
+      ctxA as any,
+    );
+    assert.equal(preSave.isError, false);
+    assert.deepEqual((preSave.details as any).linked_prompt_ids, [pA1]);
+
+    withDatabase(fx.dbPath, (db) => {
+      pA2 = createUserMessage(db, { sessionId: 'sess-multi-A', projectKey, content: 'Session A unclaimed' }).id;
+      pB1 = createUserMessage(db, { sessionId: 'sess-multi-B', projectKey, content: 'Session B unclaimed' }).id;
+      pBForeign = createUserMessage(db, { sessionId: 'sess-multi-B', projectKey: foreignProjectKey, content: 'Session B foreign project' }).id;
+      pC1 = createUserMessage(db, { sessionId: 'sess-multi-C', projectKey, content: 'Session C not listed' }).id;
+    });
+
+    // Save from ctxC with explicit session_ids including sess-multi-A, sess-multi-B, and an unknown session ID
+    const multiSave = await archiveTool.execute(
+      'call-multi-save',
+      {
+        action: 'save',
+        markdown_content: '# Multi Session\n\nBody.',
+        slug: 'multi-session-claim',
+        summary: 'Multi-session opt-in claim',
+        commit: fx.secondCommitSha,
+        prompt_scope: 'session',
+        session_ids: ['sess-multi-A', 'sess-multi-B', 'sess-unknown-never-existed'],
+      },
+      undefined,
+      undefined,
+      ctxC as any,
+    );
+    assert.equal(multiSave.isError, false, `Unexpected error: ${resultText(multiSave)}`);
+    const dm = multiSave.details as any;
+    assert.deepEqual(dm.linked_prompt_ids, [pA2, pB1]);
+    assert.ok(!dm.linked_prompt_ids.includes(pA1));
+    assert.ok(!dm.linked_prompt_ids.includes(pBForeign));
+    assert.ok(!dm.linked_prompt_ids.includes(pC1));
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('MINI-002: Opt-in prompt_scope=window enforces cross-mode 1-to-1 exclusivity with session mode and global-scope zero-claim isolation', async () => {
+  const fx = createArchiveFixture();
+  try {
+    const scope: Scope = { kind: 'project', project: 'proj-cross-mode' };
+    const projectKey = resolveHistoryProjectKey(fx.repoDir);
+    const foreignProjectKey = 'git:/foreign/cross-mode-repo';
+    const ctxW1 = createOpCtx(fx.dbPath, fx.repoDir, scope, { sessionId: 'sess-w1' });
+    const ctxW2 = createOpCtx(fx.dbPath, fx.repoDir, scope, { sessionId: 'sess-w2' });
+    const archiveTool = getArchiveTool();
+
+    let pW1 = 0;
+    let pW2 = 0;
+    let pW3 = 0;
+    let pW2OutOfWindow = 0;
+    let pWForeign = 0;
+
+    withDatabase(fx.dbPath, (db) => {
+      const insertPrompt = (content: string, pKey: string, sess: string, createdAt: string): number => {
+        const msg = createUserMessage(db, { sessionId: sess, projectKey: pKey, content });
+        db.prepare('UPDATE user_messages SET created_at = ? WHERE id = ?;').run(createdAt, msg.id);
+        return msg.id;
+      };
+
+      pW1 = insertPrompt('W1 in window', projectKey, 'sess-w1', '2026-07-01 10:10:00');
+      pW2 = insertPrompt('W2 in window 1', projectKey, 'sess-w2', '2026-07-01 10:20:00');
+      pW3 = insertPrompt('W2 in window 2', projectKey, 'sess-w2', '2026-07-01 10:30:00');
+      pW2OutOfWindow = insertPrompt('W2 outside window', projectKey, 'sess-w2', '2026-07-01 12:00:00');
+      pWForeign = insertPrompt('Foreign in window', foreignProjectKey, 'sess-w1', '2026-07-01 10:15:00');
+    });
+
+    // 1. Default session save on sess-w1 claims [pW1]
+    const s1 = await archiveTool.execute(
+      'call-cm-1',
+      {
+        action: 'save',
+        markdown_content: '# Session W1\n\nBody.',
+        slug: 'cm-sess-w1',
+        summary: 'Session claim on W1',
+        commit: fx.commitSha,
+      },
+      undefined,
+      undefined,
+      ctxW1 as any,
+    );
+    assert.equal(s1.isError, false);
+    assert.deepEqual((s1.details as any).linked_prompt_ids, [pW1]);
+
+    // 2. Window save claims remaining unclaimed prompts in window across sessions: [pW2, pW3]
+    const s2 = await archiveTool.execute(
+      'call-cm-2',
+      {
+        action: 'save',
+        markdown_content: '# Window 1\n\nBody.',
+        slug: 'cm-window-1',
+        summary: 'Window claim across sessions',
+        commit: fx.commitSha,
+        started_at: '2026-07-01 10:00:00',
+        finished_at: '2026-07-01 11:00:00',
+        prompt_scope: 'window',
+      },
+      undefined,
+      undefined,
+      ctxW1 as any,
+    );
+    assert.equal(s2.isError, false);
+    assert.deepEqual((s2.details as any).linked_prompt_ids, [pW2, pW3]);
+    assert.ok(!(s2.details as any).linked_prompt_ids.includes(pW1));
+    assert.ok(!(s2.details as any).linked_prompt_ids.includes(pW2OutOfWindow));
+    assert.ok(!(s2.details as any).linked_prompt_ids.includes(pWForeign));
+
+    // 3. Repeated window save claims [] (window-to-window exclusivity)
+    const s3 = await archiveTool.execute(
+      'call-cm-3',
+      {
+        action: 'save',
+        markdown_content: '# Window 2\n\nBody.',
+        slug: 'cm-window-2',
+        summary: 'Second window claim must be empty',
+        commit: fx.secondCommitSha,
+        started_at: '2026-07-01 10:00:00',
+        finished_at: '2026-07-01 11:00:00',
+        prompt_scope: 'window',
+      },
+      undefined,
+      undefined,
+      ctxW1 as any,
+    );
+    assert.equal(s3.isError, false);
+    assert.deepEqual((s3.details as any).linked_prompt_ids, []);
+
+    // 4. Default session save on sess-w2 claims ONLY [pW2OutOfWindow] (window-to-session exclusivity)
+    const s4 = await archiveTool.execute(
+      'call-cm-4',
+      {
+        action: 'save',
+        markdown_content: '# Session W2\n\nBody.',
+        slug: 'cm-sess-w2',
+        summary: 'Session claim on W2 excludes window-claimed prompts',
+        commit: fx.secondCommitSha,
+      },
+      undefined,
+      undefined,
+      ctxW2 as any,
+    );
+    assert.equal(s4.isError, false);
+    assert.deepEqual((s4.details as any).linked_prompt_ids, [pW2OutOfWindow]);
+
+    // 5. Global scope with explicit session_ids or prompt_scope='window' claims zero prompts & retains warning
+    const globalCtx = createOpCtx(fx.dbPath, fx.repoDir, { kind: 'global' }, { sessionId: 'sess-global-cm' });
+    withDatabase(fx.dbPath, (db) => {
+      createUserMessage(db, { sessionId: 'sess-global-cm', projectKey, content: 'Unclaimed prompt for global test' });
+    });
+
+    for (const extra of [
+      { label: 'global-session-ids', params: { session_ids: ['sess-global-cm'] } },
+      { label: 'global-window', params: { prompt_scope: 'window', started_at: '2026-01-01 00:00:00', finished_at: '2026-12-31 23:59:59' } },
+    ]) {
+      const gRes = await archiveTool.execute(
+        `call-${extra.label}`,
+        {
+          action: 'save',
+          markdown_content: `# ${extra.label}\n\nBody.`,
+          slug: extra.label,
+          summary: `Global scope test ${extra.label}`,
+          commit: fx.commitSha,
+          ...extra.params,
+        },
+        undefined,
+        undefined,
+        globalCtx as any,
+      );
+      assert.equal(gRes.isError, false, `Unexpected error for ${extra.label}: ${resultText(gRes)}`);
+      const gd = gRes.details as any;
+      assert.deepEqual(gd.linked_prompt_ids, []);
+      assert.ok(Array.isArray(gd.warnings) && gd.warnings.length > 0, `${extra.label} must emit global scope warning`);
+      withDatabase(fx.dbPath, (db) => {
+        const c = (db.prepare('SELECT COUNT(*) AS c FROM workflow_archive_prompts WHERE archive_id = ?;').get(gd.id) as any).c;
+        assert.equal(c, 0, `${extra.label} must insert zero workflow_archive_prompts rows`);
+      });
+    }
   } finally {
     fx.cleanup();
   }

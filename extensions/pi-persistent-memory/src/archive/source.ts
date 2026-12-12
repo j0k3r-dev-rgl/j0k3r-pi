@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, parse, relative, resolve, sep } from 'node:path';
-import type { ArchiveManifestEntry, ArchiveSourcePayload } from './types.ts';
+import type { ArchiveManifestEntry, ArchivePromptScope, ArchiveSourcePayload } from './types.ts';
 import { tryParseUtcTimestamp } from './time.ts';
 
 export const MAX_ARCHIVE_MARKDOWN_BYTES = 4 * 1024 * 1024; // 4 MiB
@@ -12,6 +12,56 @@ export const COMMIT_HEX_REGEX = /^[0-9a-fA-F]{7,40}$/;
 
 export function isNonEmptyText(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
+}
+
+export function validatePromptClaimOptions(
+  promptScope: unknown,
+  sessionIds: unknown,
+): { promptScope: ArchivePromptScope; sessionIds?: string[] } {
+  let resolvedScope: ArchivePromptScope = 'session';
+  if (promptScope !== undefined) {
+    if (promptScope !== 'session' && promptScope !== 'window') {
+      throw new Error(
+        `invalid_parameter: 'prompt_scope' must be 'session' or 'window' (got '${String(promptScope)}')`,
+      );
+    }
+    resolvedScope = promptScope;
+  }
+
+  if (sessionIds === undefined) {
+    return { promptScope: resolvedScope };
+  }
+
+  if (resolvedScope === 'window') {
+    throw new Error(
+      "invalid_parameter: 'session_ids' is forbidden when 'prompt_scope' is 'window'",
+    );
+  }
+
+  if (!Array.isArray(sessionIds) || sessionIds.length === 0) {
+    throw new Error(
+      "invalid_parameter: 'session_ids' must be a non-empty array of unique non-empty session ID strings",
+    );
+  }
+
+  const seen = new Set<string>();
+  const validated: string[] = [];
+  for (const item of sessionIds) {
+    if (typeof item !== 'string' || item.trim().length === 0 || item !== item.trim()) {
+      throw new Error(
+        "invalid_parameter: Each element of 'session_ids' must be a non-empty string without leading or trailing whitespace",
+      );
+    }
+    if (seen.has(item)) {
+      throw new Error(
+        `invalid_parameter: 'session_ids' contains duplicate session ID '${item}'`,
+      );
+    }
+    seen.add(item);
+    validated.push(item);
+  }
+
+  return { promptScope: resolvedScope, sessionIds: validated };
 }
 
 export function validateSlug(slug: unknown, contextLabel = 'slug'): string {

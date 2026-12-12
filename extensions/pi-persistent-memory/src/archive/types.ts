@@ -2,6 +2,8 @@ import type { Scope } from '../types.ts';
 
 export type WorkflowType = 'planned' | 'direct';
 
+export type ArchivePromptScope = 'session' | 'window';
+
 export type ArchiveSearchMode = 'hybrid' | 'semantic' | 'fts5';
 
 export interface ArchiveManifestEntry {
@@ -52,6 +54,8 @@ export interface CreateWorkflowArchiveInput {
   startedAt: string;
   finishedAt: string;
   sessionId: string;
+  promptScope?: ArchivePromptScope;
+  promptSessionIds?: string[];
 }
 
 export interface SaveArchiveInput {
@@ -62,6 +66,9 @@ export interface SaveArchiveInput {
   slug?: string;
   startedAt?: string;
   finishedAt?: string;
+  promptScope?: ArchivePromptScope;
+  sessionIds?: string[];
+  promptSessionId?: string;
   cwd: string;
 }
 

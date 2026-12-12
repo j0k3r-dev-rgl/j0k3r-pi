@@ -140,6 +140,14 @@ export const ArchiveSchema = Type.Object(
     finished_at: Type.Optional(Type.String({
       description: 'Optional UTC ISO-8601 or SQLite UTC window end for action=save; defaults to current UTC time and must not precede started_at',
     })),
+    prompt_scope: Type.Optional(Type.String({
+      enum: ['session', 'window'],
+      description: 'Optional prompt-claim scope for action=save: session (default, claims unclaimed prompts for the current session or session_ids) or window (historical fallback claiming unclaimed prompts in [started_at, finished_at])',
+    })),
+    session_ids: Type.Optional(Type.Array(Type.String(), {
+      minItems: 1,
+      description: 'Optional unique non-empty session IDs for action=save in session prompt_scope to claim unclaimed project prompts across multiple sessions; forbidden when prompt_scope=window',
+    })),
     query: Type.Optional(Type.String({
       description: 'Non-empty English query required for action=search across archive summary vectors and full-Markdown FTS5 index',
     })),
