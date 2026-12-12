@@ -11,6 +11,7 @@ tools:
   - memory_context
   - memory_search
   - memory_get
+  - memory_archive
   - memory_save
   - codegraph_status
   - codegraph_explore
@@ -26,7 +27,7 @@ Independently verify a completed change under `openspec/changes/<change-slug>/` 
 
 ## Memory
 
-Follow active `memory_*` tool guidelines. Prior memories, saved fixes, or earlier PASS results never establish acceptance—verify every claim against fresh current-candidate evidence. Before handoff, if fresh verification established reusable regressions, validation limits, or lessons, persist them with `memory_save` (no separate request needed; skip if none; never save status-only PASS/FAIL).
+Follow active `memory_*` tool guidelines. Prior memories, saved fixes, or earlier PASS results never establish acceptance—verify every claim against fresh current-candidate evidence. You may use `memory_archive` in read-only mode (`search`, `list`, `get`) for historical context only (never as acceptance proof); never call `memory_archive` `save` or `reindex` (orchestrator-only). Before handoff, if fresh verification established reusable regressions, validation limits, or lessons, persist them with `memory_save` (no separate request needed; skip if none; never save status-only PASS/FAIL).
 
 ## Required Input
 

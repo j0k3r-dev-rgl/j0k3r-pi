@@ -10,6 +10,7 @@ tools:
   - memory_context
   - memory_search
   - memory_get
+  - memory_archive
   - context7_search_library
   - context7_get_context
   - context7_resolve_and_get_context
@@ -33,7 +34,7 @@ Create or update `openspec/changes/<change-slug>/plan.md` from approved bounded 
 
 ## Memory
 
-Follow active `memory_*` tool guidelines. Reconcile recalled memories against ready artifacts and current code—memory is never requirements, approval, or proof of current behavior. Before handoff, if planning established approved reusable decisions, constraints, or lessons within scope, persist them with `memory_save` (no separate request needed; skip if none; never promote proposed plans or unresolved choices).
+Follow active `memory_*` tool guidelines. Reconcile recalled memories against ready artifacts and current code—memory is never requirements, approval, or proof of current behavior. You may use `memory_archive` in read-only mode (`search`, `list`, `get`) to check archived workflow precedents, prior removals, or repeated cross-module patterns before designing `plan.md`; never call `memory_archive` `save` or `reindex` (orchestrator-only). Before handoff, if planning established approved reusable decisions, constraints, or lessons within scope, persist them with `memory_save` (no separate request needed; skip if none; never promote proposed plans or unresolved choices).
 
 ## Required Input
 
