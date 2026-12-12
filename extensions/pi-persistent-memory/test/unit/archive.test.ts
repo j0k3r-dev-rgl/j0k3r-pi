@@ -2333,3 +2333,75 @@ test('MINI-002: Synthetic parent_session_id cycle terminates cleanly, window+ses
     fx.cleanup();
   }
 });
+
+test('Planned archive auto-claims prompts and memories from flow.json.sessions plus current session (and respects explicit session_ids override)', async () => {
+  const fx = createArchiveFixture();
+  try {
+    const scope: Scope = { kind: 'project', project: 'proj-flow-sessions' };
+    const scopeKey = encodeScope(scope);
+    const projectKey = resolveHistoryProjectKey(fx.repoDir);
+    const ctxArchiver = createOpCtx(fx.dbPath, fx.repoDir, scope, { sessionId: 'sess-flow-3' });
+    const archiveTool = getArchiveTool();
+
+    const changeDir = join(fx.repoDir, 'openspec', 'changes', 'rotated-change');
+    mkdirSync(changeDir, { recursive: true });
+    writeFileSync(join(changeDir, 'plan.md'), '# Rotated Change\n', 'utf8');
+    writeFileSync(
+      join(changeDir, 'flow.json'),
+      JSON.stringify({
+        version: 1,
+        slug: 'rotated-change',
+        sessions: ['sess-flow-1', 'sess-flow-2'],
+        authorization: { at: '2026-08-01T10:00:00.000Z' },
+      }),
+      'utf8',
+    );
+
+    let m1 = 0;
+    let m2Child = 0;
+    let m3 = 0;
+    let mUnrelated = 0;
+    let p1 = 0;
+    let p2 = 0;
+    let p3 = 0;
+    let pUnrelated = 0;
+
+    withDatabase(fx.dbPath, (db) => {
+      activateSession(db, 'sess-flow-1', scopeKey, 'normal', null);
+      activateSession(db, 'sess-flow-2', scopeKey, 'normal', null);
+      activateSession(db, 'sess-flow-2-child', scopeKey, 'child', 'sess-flow-2');
+      activateSession(db, 'sess-flow-3', scopeKey, 'normal', null);
+      activateSession(db, 'sess-unrelated', scopeKey, 'normal', null);
+
+      m1 = createMemory(db, { scopeKey, title: 'M1', content: 'from sess-1', type: 'note', sessionId: 'sess-flow-1' }).id;
+      m2Child = createMemory(db, { scopeKey, title: 'M2 child', content: 'from child of sess-2', type: 'note', sessionId: 'sess-flow-2-child' }).id;
+      m3 = createMemory(db, { scopeKey, title: 'M3', content: 'from archiver sess-3', type: 'note', sessionId: 'sess-flow-3' }).id;
+      mUnrelated = createMemory(db, { scopeKey, title: 'Unrelated', content: 'from unrelated', type: 'note', sessionId: 'sess-unrelated' }).id;
+
+      p1 = createUserMessage(db, { projectKey, sessionId: 'sess-flow-1', content: 'prompt from sess 1' }).id;
+      p2 = createUserMessage(db, { projectKey, sessionId: 'sess-flow-2', content: 'prompt from sess 2' }).id;
+      p3 = createUserMessage(db, { projectKey, sessionId: 'sess-flow-3', content: 'prompt from sess 3' }).id;
+      pUnrelated = createUserMessage(db, { projectKey, sessionId: 'sess-unrelated', content: 'prompt from unrelated' }).id;
+    });
+
+    const saveRes = await archiveTool.execute(
+      'call-flow-auto',
+      {
+        action: 'save',
+        change_dir: changeDir,
+        summary: 'Planned archive auto-merges flow.json.sessions with current session',
+        commit: fx.commitSha,
+      },
+      undefined,
+      undefined,
+      ctxArchiver as any,
+    );
+    assert.equal(saveRes.isError, false, `Unexpected error: ${resultText(saveRes)}`);
+    assert.deepEqual((saveRes.details as any).linked_memory_ids, [m1, m2Child, m3].sort((a, b) => a - b));
+    assert.deepEqual((saveRes.details as any).linked_prompt_ids, [p1, p2, p3].sort((a, b) => a - b));
+    assert.ok(!(saveRes.details as any).linked_memory_ids.includes(mUnrelated));
+    assert.ok(!(saveRes.details as any).linked_prompt_ids.includes(pUnrelated));
+  } finally {
+    fx.cleanup();
+  }
+});

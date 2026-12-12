@@ -149,48 +149,55 @@ function host(mode = 'tui', replacement: { beforeHandover?: (ctx: any, hooks: Ma
       const result = { content: [{ type: 'text', text: '{}' }], details: { data: name === 'memory_save' ? { id: 7 } : { id: 7, type: 'session_summary', content: '- Goal\n- Next action' } } };
       return { toolCall: { id: 'nested', name, arguments: args }, result, isError: false };
     },
-    newSession: async (options: any) => {
-      if (replacement.cancel) return { cancelled: true };
-      await hooks.get('session_shutdown')?.({ reason: 'new' }, ctx);
-      const oldId = sessionId;
-      sessionId = 'session-two';
-      const nextHooks = new Map<string, any>(), nextCommands = new Map<string, any>(), nextTools = new Map<string, any>();
-      const fresh = { ...ctx,
-        model: replacement.model ?? ctx.model,
-        sessionManager: { getSessionId: () => 'session-two', getSessionFile: () => 'new.jsonl' },
-        sendMessage: async (...args: any[]) => sent.push(args),
-        sendUserMessage: async (content: string, options?: any) => {
-          sent.push([content, options]);
-          await nextHooks.get('message_start')?.({ message: { role: 'user', content: [{ type: 'text', text: content }] } }, fresh);
-        },
-      };
-      const nextPi = { ...pi,
-        events,
-        // The real replacement API changes the incoming session, not the disposed ctx.
-        setModel: async (model: any) => { fresh.model = model; return true; },
-        on: (name: string, fn: any) => nextHooks.set(name, fn),
-        registerCommand: (name: string, value: any) => nextCommands.set(name, value),
-        registerTool: (value: any) => nextTools.set(value.name, value),
-      };
-      extension(nextPi, overrides);
-      instances.push({ hooks: nextHooks, commands: nextCommands, tools: nextTools, ctx: fresh });
-      await options.setup?.({ appendCustomEntry: () => {} });
-      await nextHooks.get('session_start')({ reason: 'new' }, fresh);
-      // Real host contexts throw on every access after shutdown/disposal.
-      for (const key of Object.keys(ctx)) Object.defineProperty(ctx, key, {
-        configurable: true, get: () => { throw new Error(`Stale context for ${oldId}`); },
-      });
-      await replacement.beforeHandover?.(fresh, nextHooks, nextCommands, nextPi);
-      await options.withSession?.(fresh);
-      return { cancelled: false };
-    },
+    newSession: undefined as any,
   };
+  let rotationSeq = 1;
+  const makeNewSession = (outgoingCtx: any, outgoingHooks: Map<string, any>) => async (options: any) => {
+    if (replacement.cancel) return { cancelled: true };
+    await outgoingHooks.get('session_shutdown')?.({ reason: 'new' }, outgoingCtx);
+    const oldId = sessionId;
+    rotationSeq += 1;
+    const nextSessionId = `session-${rotationSeq}`;
+    sessionId = nextSessionId;
+    const nextHooks = new Map<string, any>(), nextCommands = new Map<string, any>(), nextTools = new Map<string, any>();
+    const fresh: any = { ...outgoingCtx,
+      model: replacement.model ?? outgoingCtx.model,
+      sessionManager: { getSessionId: () => nextSessionId, getSessionFile: () => `session-${rotationSeq}.jsonl` },
+      sendMessage: async (...args: any[]) => sent.push(args),
+      sendUserMessage: async (content: string, options?: any) => {
+        sent.push([content, options]);
+        await nextHooks.get('message_start')?.({ message: { role: 'user', content: [{ type: 'text', text: content }] } }, fresh);
+      },
+    };
+    fresh.newSession = makeNewSession(fresh, nextHooks);
+    const nextPi = { ...pi,
+      events,
+      // The real replacement API changes the incoming session, not the disposed ctx.
+      setModel: async (model: any) => { fresh.model = model; return true; },
+      on: (name: string, fn: any) => nextHooks.set(name, fn),
+      registerCommand: (name: string, value: any) => nextCommands.set(name, value),
+      registerTool: (value: any) => nextTools.set(value.name, value),
+    };
+    extension(nextPi, overrides);
+    instances.push({ hooks: nextHooks, commands: nextCommands, tools: nextTools, ctx: fresh });
+    await options.setup?.({ appendCustomEntry: () => {} });
+    await nextHooks.get('session_start')({ reason: 'new' }, fresh);
+    // Real host contexts throw on every access after shutdown/disposal.
+    for (const key of Object.keys(outgoingCtx)) Object.defineProperty(outgoingCtx, key, {
+      configurable: true, get: () => { throw new Error(`Stale context for ${oldId}`); },
+    });
+    await replacement.beforeHandover?.(fresh, nextHooks, nextCommands, nextPi);
+    await options.withSession?.(fresh);
+    return { cancelled: false };
+  };
+  ctx.newSession = makeNewSession(ctx, hooks);
   extension(pi, overrides);
   return { dir, ctx, pi, hooks, commands, tools, sent, notices, statuses, instances,
     async close() {
       defaultSubagentTaskRegistry.clear();
       if (instances.length) {
-        for (const instance of instances) await instance.hooks.get('session_shutdown')?.({ reason: 'quit' }, instance.ctx);
+        const active = instances.at(-1)!;
+        await active.hooks.get('session_shutdown')?.({ reason: 'quit' }, active.ctx);
       } else await hooks.get('session_shutdown')?.({ reason: 'quit' }, ctx);
       rmSync(dir, { recursive: true, force: true });
       delete process.env.PI_SUPERVISOR_RUNTIME_DIR;
@@ -360,8 +367,42 @@ test('a second rotation can be scheduled from the fresh session', async () => {
     assert.equal(second.details.scheduled, true);
     assert.equal(h.sent.length, 3);
     assert.match(h.sent[1][0], /^\[supervisor-continuity\]\n/);
+    assert.match(h.sent[1][0], /Prior rotated session IDs.*session-one/);
     assert.equal(h.sent[2][0].startsWith('/supervisor-rotate '), true);
     assert.notEqual(h.sent[2][0].split(' ')[1], firstToken);
+
+    // Executing the second rotation accumulates both session-one and session-2 in order
+    const secondToken = h.sent[2][0].split(' ')[1];
+    await fresh.commands.get('supervisor-rotate').handler(secondToken, fresh.ctx);
+    assert.equal(h.instances.length, 2);
+    const secondHandover = h.sent.at(-1)[0];
+    assert.match(secondHandover, /^\[supervisor-continuity\]\n/);
+    assert.match(secondHandover, /Prior rotated session IDs.*session-one, session-2/);
+  } finally { await h.close(); }
+});
+
+test('rotation propagates new session ID only into active flow.json receipts owned by the outgoing session', async () => {
+  const h = host();
+  try {
+    const activeDir = join(h.dir, 'openspec', 'changes', 'active-flow');
+    const unrelatedDir = join(h.dir, 'openspec', 'changes', 'other-flow');
+    mkdirSync(activeDir, { recursive: true });
+    mkdirSync(unrelatedDir, { recursive: true });
+    const activeFlow = join(activeDir, 'flow.json');
+    const unrelatedFlow = join(unrelatedDir, 'flow.json');
+    writeFileSync(activeFlow, JSON.stringify({ version: 1, slug: 'active-flow', sessions: ['session-one'] }, null, 2));
+    writeFileSync(unrelatedFlow, JSON.stringify({ version: 1, slug: 'other-flow', sessions: ['unrelated-session'] }, null, 2));
+
+    await h.hooks.get('session_start')({ reason: 'startup' }, h.ctx);
+    const first = await h.tools.get('supervisor_rotate').execute('first', { summary: '- Goal\n- Next action' }, undefined, undefined, h.ctx);
+    assert.equal(first.details.scheduled, true);
+    const firstToken = h.sent[0][0].split(' ')[1];
+    await h.commands.get('supervisor-rotate').handler(firstToken, h.ctx);
+
+    const updatedActive = JSON.parse(readFileSync(activeFlow, 'utf8'));
+    const untouchedOther = JSON.parse(readFileSync(unrelatedFlow, 'utf8'));
+    assert.deepEqual(updatedActive.sessions, ['session-one', 'session-2']);
+    assert.deepEqual(untouchedOther.sessions, ['unrelated-session']);
   } finally { await h.close(); }
 });
 

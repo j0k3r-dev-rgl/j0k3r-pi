@@ -167,6 +167,12 @@ export async function saveAndIndexWorkflowArchive(
 
   const claimOptions = validatePromptClaimOptions(input.promptScope, input.sessionIds);
 
+  const commitSha = validateCommitFormat(input.commitSha);
+
+  const sourcePayload = hasChangeDir
+    ? readPlannedChangeDir(input.changeDir, input.cwd, input.slug)
+    : prepareDirectMarkdown(input.markdownContent, input.slug);
+
   let promptSessionIds: string[] | undefined;
   if (claimOptions.promptScope === 'session') {
     if (claimOptions.sessionIds !== undefined) {
@@ -175,15 +181,11 @@ export async function saveAndIndexWorkflowArchive(
       const effectivePromptSessionId = isNonEmptyText(input.promptSessionId)
         ? input.promptSessionId
         : sessionId;
-      promptSessionIds = [effectivePromptSessionId];
+      const merged = new Set<string>(sourcePayload.derivedSessionIds ?? []);
+      merged.add(effectivePromptSessionId);
+      promptSessionIds = [...merged];
     }
   }
-
-  const commitSha = validateCommitFormat(input.commitSha);
-
-  const sourcePayload = hasChangeDir
-    ? readPlannedChangeDir(input.changeDir, input.cwd, input.slug)
-    : prepareDirectMarkdown(input.markdownContent, input.slug);
 
   const nowMs = Date.now();
   const finishedParsed = input.finishedAt !== undefined

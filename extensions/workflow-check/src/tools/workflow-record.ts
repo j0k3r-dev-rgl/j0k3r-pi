@@ -4,10 +4,10 @@ import { diagnosticPage } from './diagnostic.ts';
 
 const text = { type: 'string', minLength: 1, maxLength: 4096 };
 const actionSchema = {
-  authorize: { required: ['author', 'reference', 'plan_sha256'], optional: [] },
-  baseline: { required: [], optional: ['label'] },
-  candidate: { required: ['executors', 'files'], optional: [] },
-  verify: { required: ['executor'], optional: [] },
+  authorize: { required: ['author', 'reference', 'plan_sha256'], optional: ['session_ids'] },
+  baseline: { required: [], optional: ['label', 'session_ids'] },
+  candidate: { required: ['executors', 'files'], optional: ['session_ids'] },
+  verify: { required: ['executor'], optional: ['session_ids'] },
   archive: { required: ['author', 'reference', 'commit', 'archive_id'], optional: [] },
 };
 
@@ -48,6 +48,7 @@ export function createWorkflowRecordTool(withMutationQueue) {
         executors: { type: 'array', minItems: 1, maxItems: 1000, items: text, description: 'candidate: actual implementation nested-session IDs, including every Parallel Unit.' },
         files: { type: 'array', minItems: 1, maxItems: 10000, items: text, description: 'candidate: complete absolute deliverable paths from the Surface Check, including deletions.' },
         executor: { ...text, description: 'verify: actual independent verification nested-session ID.' },
+        session_ids: { type: 'array', minItems: 1, maxItems: 1000, items: text, description: 'authorize/baseline/candidate/verify: optional prior orchestrator session IDs (e.g. from supervisor rotation) to merge into flow.json.sessions alongside the current session.' },
         diagnostic_offset: { type: 'integer', minimum: 0, description: 'Continue a failed operation diagnostic using next_offset; keep inputs and artifacts unchanged. Never retry successful writes for pagination.' },
       },
     },
@@ -69,19 +70,21 @@ export function createWorkflowRecordTool(withMutationQueue) {
         const maxLen = key === 'label' ? 256 : 4096;
         if (!values.length || values.some((value) => typeof value !== 'string' || !value.trim() || value.length > maxLen || value.includes('\0'))) throw new Error(`Invalid workflow_record ${key}`);
       }
-      if ((params.action === 'candidate' && (!Array.isArray(params.executors) || !Array.isArray(params.files) || params.executors.length > 1000 || params.files.length > 10000)) ||
+      if ((params.session_ids !== undefined && (!Array.isArray(params.session_ids) || !params.session_ids.length || params.session_ids.length > 1000)) ||
+          (params.action === 'candidate' && (!Array.isArray(params.executors) || !Array.isArray(params.files) || params.executors.length > 1000 || params.files.length > 10000)) ||
           (params.action === 'authorize' && (typeof params.plan_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(params.plan_sha256))) ||
           (params.action === 'archive' && (typeof params.commit !== 'string' || !/^[0-9a-fA-F]{7,40}$/.test(params.commit)))) {
-        throw new Error('Invalid workflow_record candidate arrays, plan digest, or archive commit');
+        throw new Error('Invalid workflow_record candidate arrays, session_ids, plan digest, or archive commit');
       }
       if (!params.change_dir.replace(/^@/, '').trim()) throw new Error('Invalid workflow_record change_dir');
       if (params.diagnostic_offset !== undefined && (!Number.isSafeInteger(params.diagnostic_offset) || params.diagnostic_offset < 0)) throw new Error('Invalid workflow_record diagnostic_offset');
       const change_dir = resolve(ctx.cwd, params.change_dir.replace(/^@/, ''));
+      const current_session_id = typeof ctx?.sessionManager?.getSessionId === 'function' ? ctx.sessionManager.getSessionId() : undefined;
       signal?.throwIfAborted();
       return withMutationQueue(join(change_dir, 'flow.json'), async () => {
         signal?.throwIfAborted();
         try {
-          const validation = recordWorkflow(change_dir, params.action, params);
+          const validation = recordWorkflow(change_dir, params.action, { ...params, current_session_id });
           const next_action = {
             authorize: 'Run workflow_check phase apply; capture the Surface Check baseline via workflow_record action="baseline" before delegating implementation.',
             baseline: 'Delegate authorized implementation; after apply completes, run workflow_check phase="surface" against this baseline.',

@@ -122,6 +122,7 @@ export interface SupervisorState {
   safetyFault?: SupervisorSafetyFault;
   activeGeneration: number;
   lastCheckpointMemoryId?: number;
+  priorSessionIds?: string[];
   rotationHandoverToken?: string;
   lastInternalAbort?: {
     reason: string;

@@ -1471,3 +1471,77 @@ test('Dual-Track Parallel TDD supports matching suffixed pairs and Apply Sequenc
   }));
   assert.throws(() => checkWorkflow(f.dir, 'plan'), /overlapping write surfaces/);
 });
+
+test('multi-session flow.json tracks orchestrator sessions across authorize, baseline, candidate, verify, and surfaces them on deliver', async (t) => {
+  const f = fixture(t);
+  const checkTool = createWorkflowCheckTool();
+  const recordTool = createWorkflowRecordTool(async (_path, fn) => fn());
+  const ctxFor = (sid) => ({ cwd: f.root, sessionManager: { getSessionId: () => sid } });
+
+  const planRes = await checkTool.execute('p', { change_dir: f.dir, phase: 'plan' }, undefined, undefined, ctxFor('sess-1'));
+  assert.equal(planRes.isError, false);
+
+  // Authorize in sess-2 while supplying pre-authorize rotated sess-1 via optional session_ids
+  const authRes = await recordTool.execute('a', {
+    change_dir: f.dir,
+    action: 'authorize',
+    author: 'j0k3r',
+    reference: 'approved',
+    plan_sha256: planRes.details.plan_sha256,
+    session_ids: ['sess-1'],
+  }, undefined, undefined, ctxFor('sess-2'));
+  assert.equal(authRes.isError, false);
+  assert.deepEqual(authRes.details.sessions, ['sess-1', 'sess-2']);
+
+  // Baseline in same sess-2 deduplicates
+  const baseRes = await recordTool.execute('b', {
+    change_dir: f.dir,
+    action: 'baseline',
+    label: 'wave-1',
+  }, undefined, undefined, ctxFor('sess-2'));
+  assert.equal(baseRes.isError, false);
+  assert.deepEqual(baseRes.details.sessions, ['sess-1', 'sess-2']);
+
+  // Candidate in rotated sess-3 appends sess-3
+  const code = join(f.root, 'src/code.js');
+  writeFileSync(code, 'export default 1;');
+  writeFileSync(join(f.dir, 'apply.md'), '## Workflow Status\n- Status: READY\n- Blockers: None\n');
+  const candRes = await recordTool.execute('c', {
+    change_dir: f.dir,
+    action: 'candidate',
+    executors: ['impl-child-1'],
+    files: [code],
+  }, undefined, undefined, ctxFor('sess-3'));
+  assert.equal(candRes.isError, false);
+  assert.deepEqual(candRes.details.sessions, ['sess-1', 'sess-2', 'sess-3']);
+
+  // Verify in resumed sess-4 appends sess-4
+  writeFileSync(join(f.dir, 'verify.md'), '## Workflow Status\n- Status: READY\n- Blockers: None\n\n## Verification Result\nVerification Result: PASS\n## Evidence Matrix\n| MINI-001 | ok | PASS |\n');
+  const verRes = await recordTool.execute('v', {
+    change_dir: f.dir,
+    action: 'verify',
+    executor: 'verify-child-1',
+  }, undefined, undefined, ctxFor('sess-4'));
+  assert.equal(verRes.isError, false);
+  assert.deepEqual(verRes.details.sessions, ['sess-1', 'sess-2', 'sess-3', 'sess-4']);
+
+  // Deliver surfaces full sessions list in details and text
+  const delRes = await checkTool.execute('d', { change_dir: f.dir, phase: 'deliver' }, undefined, undefined, ctxFor('sess-4'));
+  assert.equal(delRes.isError, false);
+  assert.deepEqual(delRes.details.sessions, ['sess-1', 'sess-2', 'sess-3', 'sess-4']);
+  assert.match(delRes.content[0].text, /Sessions: sess-1, sess-2, sess-3, sess-4/);
+
+  // Receipt persisted cleanly on disk
+  const stored = JSON.parse(readFileSync(join(f.dir, 'flow.json'), 'utf8'));
+  assert.deepEqual(stored.sessions, ['sess-1', 'sess-2', 'sess-3', 'sess-4']);
+
+  // Reject invalid session_ids (empty array or whitespace entry)
+  await assert.rejects(
+    recordTool.execute('bad1', { change_dir: f.dir, action: 'baseline', session_ids: [] }, undefined, undefined, ctxFor('sess-4')),
+    /Invalid workflow_record/,
+  );
+  await assert.rejects(
+    recordTool.execute('bad2', { change_dir: f.dir, action: 'baseline', session_ids: ['   '] }, undefined, undefined, ctxFor('sess-4')),
+    /Invalid workflow_record/,
+  );
+});

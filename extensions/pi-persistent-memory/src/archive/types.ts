@@ -40,6 +40,7 @@ export interface ArchiveSourcePayload {
   artifactsMarkdown: string;
   artifactsManifest: ArchiveManifestEntry[];
   derivedStartedAtMs: number | null;
+  derivedSessionIds?: string[];
 }
 
 export interface CreateWorkflowArchiveInput {

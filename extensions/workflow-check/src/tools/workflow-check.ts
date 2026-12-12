@@ -131,8 +131,11 @@ export function createWorkflowCheckTool() {
         snapshot: 'Record the returned continuity snapshot records and snapshot_sha256 in verify.md, then proceed to workflow_record verify or archive.',
         surface: 'Pass candidate_files and all actual implementation session IDs to workflow_record action="candidate".',
       }[params.phase];
+      const sessionsHint = params.phase === 'deliver' && Array.isArray(validation.sessions) && validation.sessions.length
+        ? `\nSessions: ${validation.sessions.join(', ')}`
+        : '';
       return {
-        content: [{ type: 'text', text: `${page.text}\nDiagnostic range ${offset}-${page.end} of ${page.total}.${continuation}${validation.plan_sha256 ? `\nPlan SHA-256: ${validation.plan_sha256}` : ''}\nNext permitted action: ${next_action}` }],
+        content: [{ type: 'text', text: `${page.text}\nDiagnostic range ${offset}-${page.end} of ${page.total}.${continuation}${validation.plan_sha256 ? `\nPlan SHA-256: ${validation.plan_sha256}` : ''}${sessionsHint}\nNext permitted action: ${next_action}` }],
         details: { status, phase: params.phase, change_dir, ...validation, next_action, diagnostic_offset: offset, diagnostic_end: page.end, diagnostic_total: page.total, next_offset: page.next },
         isError: status !== 'PASS',
       };

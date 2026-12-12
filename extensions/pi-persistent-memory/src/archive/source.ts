@@ -187,6 +187,7 @@ export function readPlannedChangeDir(
 
   const markdownFiles: Array<{ relPath: string; absPath: string; size: number }> = [];
   let earliestMs: number | null = null;
+  let derivedSessionIds: string[] | undefined;
   let runningMarkdownBytes = 0;
 
   const recordTimestampMs = (ms: number): void => {
@@ -228,14 +229,30 @@ export function readPlannedChangeDir(
       if (relPosix === 'flow.json' && st.size <= 1_048_576) {
         try {
           const parsed = JSON.parse(readFileSync(fullPath, 'utf8'));
-          if (parsed && typeof parsed === 'object' && typeof parsed.authorization?.at === 'string') {
-            const authTs = tryParseUtcTimestamp(parsed.authorization.at);
-            if (authTs) {
-              recordTimestampMs(authTs.epochMs);
+          if (parsed && typeof parsed === 'object') {
+            if (typeof parsed.authorization?.at === 'string') {
+              const authTs = tryParseUtcTimestamp(parsed.authorization.at);
+              if (authTs) {
+                recordTimestampMs(authTs.epochMs);
+              }
+            }
+            if (Array.isArray(parsed.sessions)) {
+              const seen = new Set<string>();
+              const validSessions: string[] = [];
+              for (const entryId of parsed.sessions) {
+                if (typeof entryId !== 'string') continue;
+                const trimmed = entryId.trim();
+                if (!trimmed || trimmed !== entryId || seen.has(trimmed)) continue;
+                seen.add(trimmed);
+                validSessions.push(trimmed);
+              }
+              if (validSessions.length > 0) {
+                derivedSessionIds = validSessions;
+              }
             }
           }
         } catch {
-          // Ignore malformed flow.json when deriving optional started_at hint
+          // Ignore malformed flow.json when deriving optional started_at/sessions hints
         }
       }
 
@@ -283,6 +300,7 @@ export function readPlannedChangeDir(
     artifactsMarkdown,
     artifactsManifest: manifest,
     derivedStartedAtMs: earliestMs,
+    ...(derivedSessionIds ? { derivedSessionIds } : {}),
   };
 }
 

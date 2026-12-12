@@ -288,6 +288,21 @@ function planAt(dir) {
     applyNames,
   };
 }
+function mergeSessions(existing, extra, currentSessionId) {
+  const result = [];
+  const seen = new Set();
+  const add = (value) => {
+    if (typeof value !== 'string') return;
+    const trimmed = value.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    result.push(trimmed);
+  };
+  if (Array.isArray(existing)) for (const id of existing) add(id);
+  if (Array.isArray(extra)) for (const id of extra) add(id);
+  add(currentSessionId);
+  return result;
+}
 function receiptAt(dir, optional = false) {
   const raw = bytes(join(dir, 'flow.json'), true);
   if (!raw) {
@@ -652,6 +667,8 @@ function captureBaseline(receipt, dir, plan, options, hooks) {
     sha256: sha(JSON.stringify(records)),
   };
   receipt.baselines = [...existing, entry];
+  const sessions = mergeSessions(receipt.sessions, options?.session_ids, options?.current_session_id);
+  if (sessions.length) receipt.sessions = sessions;
   save(dir, receipt);
   return {
     contract_count: plan.ids.length,
@@ -660,6 +677,7 @@ function captureBaseline(receipt, dir, plan, options, hooks) {
     ...(entry.label ? { baseline_label: entry.label } : {}),
     baseline_sha256: entry.sha256,
     file_count: entry.records.length,
+    ...(sessions.length ? { sessions } : {}),
   };
 }
 function surfaceOf(receipt, dir, plan, options, hooks) {
@@ -963,6 +981,11 @@ export function checkWorkflow(directory, phase, options, hooks) {
       const verified = receipt.verification;
       if (!verified?.executor || receipt.implementation.executors.includes(verified.executor) || verified.candidate_sha256 !== receipt.implementation.sha256) fail('Missing independent verification receipt');
       if (verified.artifact_sha256 !== verificationHash(dir, plan)) fail('Verification artifact verify.md changed');
+      return {
+        contract_count: plan.ids.length,
+        plan_sha256: plan.hash,
+        ...(Array.isArray(receipt.sessions) && receipt.sessions.length ? { sessions: [...receipt.sessions] } : {}),
+      };
     }
   }
   return { contract_count: plan.ids.length, plan_sha256: plan.hash };
@@ -978,7 +1001,14 @@ export function recordWorkflow(directory, action, options, hooks) {
   if (action === 'authorize') {
     if (!options.author?.trim() || !options.reference?.trim()) fail('Authorization requires author and reference');
     if (options.plan_sha256 !== plan.hash) fail('Approved plan digest mismatch; inspect the diff before recording consent');
-    save(dir, { version: 1, slug: receipt.slug, authorization: { author: options.author, reference: options.reference, at: new Date().toISOString(), action: 'apply', plan_sha256: plan.hash } });
+    const sessions = mergeSessions(receipt.sessions, options?.session_ids, options?.current_session_id);
+    save(dir, {
+      version: 1,
+      slug: receipt.slug,
+      ...(sessions.length ? { sessions } : {}),
+      authorization: { author: options.author, reference: options.reference, at: new Date().toISOString(), action: 'apply', plan_sha256: plan.hash },
+    });
+    return { contract_count: plan.ids.length, plan_sha256: plan.hash, ...(sessions.length ? { sessions } : {}) };
   } else {
     authorization(receipt, plan);
     if (action === 'baseline') {
@@ -991,18 +1021,23 @@ export function recordWorkflow(directory, action, options, hooks) {
       const executors = options.executors;
       if (!Array.isArray(executors) || !executors.length || executors.some((id) => typeof id !== 'string' || !id.trim()) || new Set(executors).size !== executors.length) fail('Candidate requires unique non-empty executor identities');
       if (executors.length < plan.applyNames.length) fail('Record every Parallel Unit and preparation/integration implementation executor');
+      const sessions = mergeSessions(receipt.sessions, options?.session_ids, options?.current_session_id);
+      if (sessions.length) receipt.sessions = sessions;
       receipt.implementation = { executors, records, sha256: sha(JSON.stringify(records)), apply: applyHashes(dir, plan), ...(plan.contracts.length ? { contracts: contractRecords(plan) } : {}) };
       delete receipt.verification;
       save(dir, receipt);
+      return { contract_count: plan.ids.length, plan_sha256: plan.hash, ...(sessions.length ? { sessions } : {}) };
     } else {
       const impl = implementation(receipt, dir, plan);
       if (!options.executor?.trim()) fail('Verification requires executor identity');
       if (impl.executors.includes(options.executor)) fail('Verification must use an independent session/task executor');
+      const sessions = mergeSessions(receipt.sessions, options?.session_ids, options?.current_session_id);
+      if (sessions.length) receipt.sessions = sessions;
       receipt.verification = { executor: options.executor, candidate_sha256: impl.sha256, artifact_sha256: verificationHash(dir, plan) };
       save(dir, receipt);
+      return { contract_count: plan.ids.length, plan_sha256: plan.hash, ...(sessions.length ? { sessions } : {}) };
     }
   }
-  return { contract_count: plan.ids.length, plan_sha256: plan.hash };
 }
 
 export function main(args) {

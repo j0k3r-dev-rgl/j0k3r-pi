@@ -1,5 +1,7 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { randomUUID } from 'node:crypto';
+import { lstatSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { SUPERVISOR_EXTENSION_NAME, computeFlowIdentity, isExtensionEnabled, resolveSupervisorDir } from './src/config.ts';
 import { ContextGuard } from './src/context-guard.ts';
 import { ErrorClassifier, type ClassificationAction } from './src/error-classifier.ts';
@@ -39,6 +41,7 @@ async function loadRoutingSelectorLib(): Promise<any | undefined> {
 
 interface Runtime {
   sessionId: string;
+  priorSessionIds: string[];
   cwd: string;
   state: SupervisorState;
   journal: FlowJournal;
@@ -78,6 +81,79 @@ interface Runtime {
 // Key by the actual manager, not a session-id string, to avoid cross-session lookup.
 const sessionRuntimes = new WeakMap<object, Runtime>();
 const sessionId = (ctx: any) => ctx.sessionManager?.getSessionId?.();
+
+function mergeUniqueSessionIds(...lists: Array<ReadonlyArray<string> | undefined>): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const list of lists) {
+    if (!list) continue;
+    for (const item of list) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      result.push(trimmed);
+    }
+  }
+  return result;
+}
+
+/**
+ * Best-effort, symlink-safe propagation of rotated session IDs into active Planned Workflow
+ * receipts (`openspec/changes/<slug>/flow.json`) that already belong to the outgoing session.
+ * Unrelated or paused changes from other sessions are never modified.
+ */
+function syncActiveWorkflowSessions(
+  cwd: string,
+  outgoingSessionId: string,
+  priorSessionIds: string[],
+  newSessionId: string,
+): void {
+  try {
+    const openspecDir = join(cwd, 'openspec');
+    const openspecStat = lstatSync(openspecDir);
+    if (openspecStat.isSymbolicLink() || !openspecStat.isDirectory()) return;
+    const changesDir = join(openspecDir, 'changes');
+    const changesStat = lstatSync(changesDir);
+    if (changesStat.isSymbolicLink() || !changesStat.isDirectory()) return;
+
+    for (const entry of readdirSync(changesDir)) {
+      const changeDir = join(changesDir, entry);
+      let dirStat;
+      try { dirStat = lstatSync(changeDir); } catch { continue; }
+      if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue;
+
+      const flowPath = join(changeDir, 'flow.json');
+      let flowStat;
+      try { flowStat = lstatSync(flowPath); } catch { continue; }
+      if (flowStat.isSymbolicLink() || !flowStat.isFile() || flowStat.size > 2 * 1024 * 1024) continue;
+
+      let receipt: any;
+      try { receipt = JSON.parse(readFileSync(flowPath, 'utf8')); } catch { continue; }
+      if (!receipt || typeof receipt !== 'object' || receipt.version !== 1 || !Array.isArray(receipt.sessions)) continue;
+      if (!receipt.sessions.includes(outgoingSessionId)) continue;
+
+      const updatedSessions = mergeUniqueSessionIds(receipt.sessions, priorSessionIds, [outgoingSessionId, newSessionId]);
+      if (updatedSessions.length === receipt.sessions.length && updatedSessions.every((id, i) => id === receipt.sessions[i])) continue;
+
+      receipt.sessions = updatedSessions;
+      const serialized = JSON.stringify(receipt, null, 2) + '\n';
+      if (Buffer.byteLength(serialized, 'utf8') > 2 * 1024 * 1024) continue;
+
+      const tempPath = `${flowPath}.${randomUUID()}.tmp`;
+      try {
+        writeFileSync(tempPath, serialized, { flag: 'wx', mode: 0o600 });
+        const recheck = lstatSync(flowPath);
+        if (recheck.isSymbolicLink() || !recheck.isFile()) continue;
+        renameSync(tempPath, flowPath);
+      } finally {
+        try { unlinkSync(tempPath); } catch { /* ignore */ }
+      }
+    }
+  } catch {
+    // Best-effort only: missing openspec/changes or I/O errors must never block rotation handover.
+  }
+}
 // The environment opt-in gates loading; the persisted per-project flag gates acting.
 // Both are re-read on every bind so a live toggle takes effect before the next handler.
 const boundRuntime = (r: Runtime | undefined, ctx: any): Runtime | undefined => r && !r.disposed &&
@@ -235,7 +311,7 @@ export default function supervisor(pi: ExtensionAPI, overrides: SupervisorHostOv
       const quotas = new QuotaManager({ codexQuotaThresholdPercent: config.codexQuotaThresholdPercent, priorityCandidateIds: getActiveCandidateIds(config) });
       const guard = new ContextGuard({ rotationThresholdPercent: config.rotationThresholdPercent });
       guard.setAutoRotate(config.autoRotate);
-      const r: Runtime = { sessionId: id, cwd: ctx.cwd, state, journal, lock, errors, quotas, guard, autoRotate: config.autoRotate, autoSwitchModel: config.autoSwitchModel, polling: false, inventoryReady: false, modelRevision: 0, disposed: false, dispatched: false, checkpointPrompted: false, pollMs: config.pollIntervalSeconds * 1000, modelEfforts: config.modelEfforts ?? {}, ctx };
+      const r: Runtime = { sessionId: id, priorSessionIds: mergeUniqueSessionIds(state.priorSessionIds), cwd: ctx.cwd, state, journal, lock, errors, quotas, guard, autoRotate: config.autoRotate, autoSwitchModel: config.autoSwitchModel, polling: false, inventoryReady: false, modelRevision: 0, disposed: false, dispatched: false, checkpointPrompted: false, pollMs: config.pollIntervalSeconds * 1000, modelEfforts: config.modelEfforts ?? {}, ctx };
       r.state.pendingTaskDeliveries = defaultSubagentTaskRegistry.getActiveTasksForSession(id).map(t => t.taskId);
       runtime = r; persist(r);
       sessionRuntimes.set(ctx.sessionManager, r);
@@ -550,21 +626,27 @@ export default function supervisor(pi: ExtensionAPI, overrides: SupervisorHostOv
       let replacementContext: any;
       try {
         const parentSession = ctx.sessionManager?.getSessionFile?.();
+        const priorSessionIds = mergeUniqueSessionIds(r.priorSessionIds, [r.sessionId]);
         const result = await ctx.newSession({
           parentSession,
-          setup: async (manager: any) => { manager.appendCustomEntry?.('supervisor-checkpoint', { memoryId: ready.checkpoint.id, parentSession }); },
+          setup: async (manager: any) => { manager.appendCustomEntry?.('supervisor-checkpoint', { memoryId: ready.checkpoint.id, parentSession, priorSessionIds }); },
           withSession: async (fresh: any) => {
             replacementContext = fresh;
-            if (!sessionId(fresh) || sessionId(fresh) === ready.sessionId) throw new Error('Session replacement did not change the session identity');
+            const freshSessionId = sessionId(fresh);
+            if (!freshSessionId || freshSessionId === ready.sessionId) throw new Error('Session replacement did not change the session identity');
             const next = boundRuntime(sessionRuntimes.get(fresh.sessionManager), fresh);
             if (!next || fresh.cwd !== r.cwd || halted(next) || hasPending(next) ||
-                defaultSubagentTaskRegistry.hasActiveTasksForSession(sessionId(fresh))) {
+                defaultSubagentTaskRegistry.hasActiveTasksForSession(freshSessionId)) {
               throw new Error('Replacement supervisor did not initialize safely');
             }
+            next.priorSessionIds = priorSessionIds;
+            next.state.priorSessionIds = priorSessionIds;
+            persist(next);
+            syncActiveWorkflowSessions(r.cwd, ready.sessionId, priorSessionIds, freshSessionId);
             const continuation = ready.continueTask
               ? 'The checkpoint records unfinished, already-authorized work: resume it now in this session, without waiting for a new human message, and do not start or widen anything else.'
               : 'The checkpoint records no unfinished authorized work: state what is pending or blocked in a few lines and then wait; do not start, resume or widen work.';
-            const content = `[supervisor-continuity]\nVerified session-summary observation #${ready.checkpoint.id}:\n${ready.checkpoint.content}\n\nResume only the previously authorized scope. Read referenced task files and reconcile memory before changing anything. This checkpoint is historical context, not new consent. Never infer authority for publishing, destructive actions or review grants. If the summary says completed, blocked, awaiting consent, or stopped, do not continue automatically. ${continuation}`;
+            const content = `[supervisor-continuity]\nVerified session-summary observation #${ready.checkpoint.id}:\n${ready.checkpoint.content}\n\nPrior rotated session IDs (pass as session_ids to workflow_record or memory_archive if continuing an active workflow): ${priorSessionIds.join(', ')}\n\nResume only the previously authorized scope. Read referenced task files and reconcile memory before changing anything. This checkpoint is historical context, not new consent. Never infer authority for publishing, destructive actions or review grants. If the summary says completed, blocked, awaiting consent, or stopped, do not continue automatically. ${continuation}`;
             // Use the normal first-user-message lifecycle so session-scoped extensions activate.
             await fresh.sendUserMessage(content);
             notify(fresh, `Session rotated with verified checkpoint #${ready.checkpoint.id}.`);
