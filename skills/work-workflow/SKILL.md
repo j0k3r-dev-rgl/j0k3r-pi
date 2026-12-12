@@ -4,12 +4,12 @@ description: "Run authorized Planned Workflow lifecycle with lightweight contrac
 license: Apache-2.0
 metadata:
   author: j0k3r
-  version: "17.2"
+  version: "18.0"
 registry:
   category: "workflow"
   domains: "openspec, planned-workflow, artifact-lifecycle"
-  paths: "openspec/changes/**/*.md, openspec/archive/**/*.md, subagents/0*.md, skills/work-workflow/SKILL.md"
-  keywords: "planned-workflow, openspec change, discovery.md, plan.md, apply.md, verify.md, archive workflow"
+  paths: "openspec/changes/**/*.md, subagents/0*.md, skills/work-workflow/SKILL.md"
+  keywords: "planned-workflow, openspec change, discovery.md, plan.md, apply.md, verify.md, memory_archive, archive workflow"
   phases: "apply, verify, archive"
   related: "workflow-triage, tdd"
   priority: 92
@@ -39,9 +39,10 @@ Own the lightweight lifecycle, phase gates, Surface Check, independent verificat
   - `tdd` → `02-apply` and `02-test-author` for code/test changes, and `01-planning` for test/regression strategy.
   - Applicable project-local skills (and `domain-driven-design` only for non-trivial business rules/boundaries, never CRUD/infra/UI-only).
 - **Delegation & Circuit Breaker**: Follow `AGENTS.md`'s 7-field compact prompt contract (exact absolute paths once, reference artifact sections instead of repeating them). Stop dependent work on `BLOCKED` or unresolved decisions; relay facts/approved decisions via `subagent_run action: message` and ask the user for unmade decisions. Follow `AGENTS.md`'s failure/retry rules.
-- **Pre-Mutation Summary Gate**: Before apply or any receipt/archive mutation, summarize exact targets, changes, exclusions, validation, and risks. Reuse explicit apply consent only while action, scope, authority artifact, and change identity remain covered; record author + message reference. `Configuration Lock`, commit/push, and archive consent remain separate.
+- **Pre-Mutation Summary Gate**: Before apply or any receipt/archive mutation, summarize exact targets, changes, exclusions, validation, and risks. Reuse explicit apply consent only while action, scope, authority artifact, and change identity remain covered; record author + message reference. `Configuration Lock`, commit/push, and archive consent remain separate. Archive mutation additionally requires explicit archive approval, a verified Git `commit`, and an orchestrator-authored archive `summary` (`subagent-artifact-contracts`, `### Workflow Archive Summary`).
 - Verify every `MINI-###` independently against current behavior; never require saved TDD histories. Failed verification blocks advancement; return to apply only with applicable consent and remediation next action.
-- Preserve historical artifacts; never auto-migrate or delete old changes.
+- **Archive traceability**: after explicit user archive approval, persist the change with `memory_archive` and delete `openspec/changes/<slug>` only through the 2-step flow in `## Archive Safety Checks`—never delete on unconfirmed persistence, ad-hoc move scripts, or a missing verified Git `commit`.
+- Preserve historical `openspec/archive/` directories without automatic migration, re-archival, or backfill.
 
 ## Execution Steps
 
@@ -52,7 +53,7 @@ Own the lightweight lifecycle, phase gates, Surface Check, independent verificat
 5. Read ready `plan.md`, present Pre-Mutation Summary, confirm/reuse explicit apply consent, record `workflow_record` `authorize` (with actual `plan_sha256`), verify `workflow_check` `apply`, and capture pre-apply `baseline`. Delegate `02-apply` (or staged/parallel units + `02-test-author` per `references/parallel-apply.md`, launching independent units concurrently in one turn).
 6. Read all declared apply summaries and run `workflow_check` `surface`. Execute declared `Integration` (if any) after prerequisite writers settle and run `Integrated Validation` once on the joined candidate. For Dual-Track Parallel TDD failures, run the bounded Wave 2 remediation loop in `references/parallel-apply.md` (max 2 rounds; preserve all Wave 1 + Wave 2 executor IDs). Any unexplained delta, overlap, contract drift, or out-of-surface edit blocks verification. Record `workflow_record` `candidate` with all deliverables/deletions and every implementing session ID, verify `workflow_check` `verify`, then delegate one independent `03-verify`.
 7. Read `verify.md`; require `Verification Result: PASS`, complete `MINI-###` evidence, and clean continuity snapshot. Record `workflow_record` `verify` with the reviewer's runtime session ID and run `workflow_check` `deliver`.
-8. Ask for explicit archive approval only after passing verification; then run `workflow_record` `archive` directly (never delegated).
+8. Ask for explicit archive approval only after passing verification, then run the 2-step archive flow directly (never delegated): step 1 `memory_archive({ action: "save", change_dir, summary, commit, started_at? })` and require `committed: true`, `workflow_type: "planned"`, and a positive integer `archive_id`; step 2 `workflow_record({ change_dir, action: "archive", author, reference, commit, archive_id })`, which deletes `openspec/changes/<slug>` only after its gates pass. Stop before step 2 while persistence is unconfirmed.
 
 ## Executable Checks (New Planned Changes)
 
@@ -70,10 +71,11 @@ workflow_check({ change_dir, phase: "verify" })
 workflow_check({ change_dir, phase: "snapshot" })
 workflow_record({ change_dir, action: "verify", executor: verify_session })
 workflow_check({ change_dir, phase: "deliver" })
-workflow_record({ change_dir, action: "archive", author, reference })
+memory_archive({ action: "save", change_dir, summary, commit, started_at? })
+workflow_record({ change_dir, action: "archive", author, reference, commit, archive_id })
 ```
 
-- `workflow_check` (`plan|apply|verify|deliver|snapshot|surface`) is read-only; `workflow_record` (`authorize|baseline|candidate|verify|archive`) is orchestrator-only and atomically updates `flow.json` (or executes atomic archive). Announce mutations under the Pre-Mutation Summary Gate.
+- `workflow_check` (`plan|apply|verify|deliver|snapshot|surface`) is read-only; `workflow_record` (`authorize|baseline|candidate|verify|archive`) is orchestrator-only and atomically updates `flow.json` (`archive` deletes the verified change directory instead of moving it); `memory_archive` (`save|search|get|list|reindex`) is the always-active `pi-persistent-memory` traceability tool invoked by the orchestrator for archive. Announce mutations under the Pre-Mutation Summary Gate.
 - `authorize` binds `plan_sha256` to consent; any byte change invalidates reuse until the diff is reviewed (editorial changes inside original scope may re-record existing consent; material changes require renewed approval).
 - `candidate` requires sorted `[absPath, state, hash]` deliverables from `surface` (including deletions), all declared READY apply summaries, all real runtime implementation session IDs (including Preparation, units, Integration, and Wave 2 remediations), and hashes `Project Contracts` (including unchanged read-only inputs). A new candidate clears prior verification while preserving `baselines`.
 - `verify` rejects any verifier session matching an implementation executor (real runtime session IDs, not agent/model labels).
@@ -87,9 +89,13 @@ workflow_record({ change_dir, action: "archive", author, reference })
 
 ## Archive Safety Checks
 
-1. Confirm ready `plan.md`, passing `verify.md`, explicit user archive approval (`author`, `reference`), active source `openspec/changes/<change-slug>`, and absent destination `openspec/archive/YYYY-MM-DD/<change-slug>/`.
-2. Execute via `workflow_record({ change_dir, action: "archive", author, reference, date? })` (never ad-hoc move scripts). It fail-closed enforces `deliver` + fresh `snapshot` continuity, zero unexpected symlinks, absent destination outside source, same-filesystem atomic `renameSync` (no cross-device copy/delete fallback), post-move size/SHA-256 verification, zero `.tmp` residue, archive metadata in `flow.json`, and post-move `deliver` pass.
-3. Report the archive destination without creating a new phase artifact, Git mutation, or unrelated cleanup.
+1. Confirm ready `plan.md`, passing `verify.md`, explicit user archive approval (`author`, `reference`), active source `openspec/changes/<change-slug>`, a verified Git `commit` (hex `^[0-9a-fA-F]{7,40}$` resolving to the canonical 40-char lowercase SHA in `plan.root`'s repository), and an orchestrator-authored `summary` per `subagent-artifact-contracts` (`### Workflow Archive Summary`), excluding raw secrets, full verbatim Markdown dumps, and raw logs.
+2. **Step 1 — persist**: run `memory_archive({ action: "save", change_dir, summary, commit, started_at? })` (`change_dir` mode stores `workflow_type: "planned"` and auto-derives `slug` and `started_at`). Require `committed: true`, `workflow_type: "planned"`, and a positive integer `archive_id`; on failure or `committed: false`, stop and leave `openspec/changes/<change-slug>` untouched.
+3. **Step 2 — delete on archived**: run `workflow_record({ change_dir, action: "archive", author, reference, commit, archive_id })` (never ad-hoc move or delete scripts). It fail-closed enforces `deliver`, fresh `snapshot` continuity with no contract drift, active `openspec/changes/<slug>` matching the receipt, zero unexpected symlinks, the verified Git commit, and the positive integer `archive_id`; only then does it delete the change directory and confirm `ENOENT`, creating no `openspec/archive/` directory and no Git mutation.
+4. Archive history is immutable: preserve historical `openspec/archive/` directories without automatic migration, re-archival, or backfill.
+5. Report `archive_id`, `commit_sha`, and the archived file count without creating a new phase artifact or unrelated cleanup.
+
+**Direct Orchestrator override**: under explicit no-delegation authorization the lifecycle is single-step—`memory_archive({ action: "save", markdown_content, slug, commit, summary, started_at? })` stores `workflow_type: "direct"` (`started_at` defaults to `finished_at`) with no `workflow_record archive`, `flow.json`, or change directory.
 
 ## Output Contract
 

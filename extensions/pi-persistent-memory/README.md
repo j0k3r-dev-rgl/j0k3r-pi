@@ -1,13 +1,13 @@
 # Pi Persistent Memory
 
-Independent TypeScript extension providing ten persistent-memory tools for Pi.
+Independent TypeScript extension providing eleven persistent-memory tools for Pi.
 
-Status: **MINI-001–MINI-006 completed and validated; user message history enabled; Pi loading enabled**. The root `index.ts` exposes the existing implementation for automatic discovery in `~/.pi/agent/extensions/pi-persistent-memory/`. Subagent definitions use the supported `memory_*` tools.
+Status: **MINI-001–MINI-006 completed and validated; user message history and isolated workflow-archive traceability enabled; Pi loading enabled**. The root `index.ts` exposes the existing implementation for automatic discovery in `~/.pi/agent/extensions/pi-persistent-memory/`. Subagent definitions use the supported `memory_*` tools.
 
 ## Activation
 
 1. Run `/reload` or restart Pi after updating this checkout. No external memory package or extra entry in `settings.json` is required.
-2. Verify the ten `memory_*` tools are present. In the TUI, `memory · 10 tools` reports registration, not database readiness or E5 health.
+2. Verify the eleven `memory_*` tools are present. In the TUI, `memory · 11 tools` reports registration, not database readiness or E5 health.
 3. Send a user message to activate the session and initialize `~/.memory/memories.db` on demand. Loading and session selection alone never initialize storage. The optional human-only HUD bridge can read existing storage and probe E5 health in a trusted TUI session without activating a memory session.
 
 The extension is global to this agent directory and uses Pi's native resource controls (`pi config`), not `.pi/extensions.json` opt-in flags. Project identity configuration is read only from trusted `.pi/memory.json`; otherwise the existing remote/folder fallback applies. No prior database is imported or deleted automatically.
@@ -68,6 +68,7 @@ Keep title/content in concise English, technical identifiers intact, and include
 | Graph neighborhood | `memory_search` with `mode: graph` and a real string `entity_id`; no query/cursor. Bounded to 2 hops and 20 entities, not exhaustive. |
 | Directed graph edges | Authorized `memory_relation` using existing source/target entity IDs and a supported relation type. |
 | User prompt history | `memory_history` with `action: search` (chronological/lexical FTS across current project sessions) or `action: get` (full message by ID). Strictly project-scoped. |
+| Workflow archives | Always-active `memory_archive` (`save|search|list|get|reindex`) for isolated Planned Workflow (`change_dir`, `workflow_type: planned`) and Direct Orchestrator (`markdown_content` + `slug`, `workflow_type: direct`) traceability without polluting `memory_search`. |
 
 All tools declare concise `promptGuidelines`. Pi incorporates active tool guidance; the generic subagent runner incorporates only effective allowlisted tool guidance into `## Active Tool Guidelines` for lean workers. This needs no extra injection hook or sibling-extension dependency. Discovery/planning/apply/verify definitions allow context/search/get/save; ordinary workers do not gain graph writes or deletion/recovery permissions. News research retains save-only access and must not blindly replace unread records.
 
@@ -150,7 +151,7 @@ Graph entity IDs are strings from `memory_entity`, not integer memory IDs. Entit
 ## Architecture and Scope (MINI-001)
 
 - **Storage Foundation**: Single shared SQLite database at `~/.memory/memories.db` (directory mode `0700`, file mode `0600`), accessed on demand via `withDatabase` (`node:sqlite` DatabaseSync) with WAL journal mode, `foreign_keys = ON`, `busy_timeout = 5000`, and `sqlite-vec 0.1.9` loaded natively and locked down.
-- **Schema v2**: Versioned metadata (`schema_meta`, `SCHEMA_VERSION = 2` with automatic v1→v2 migration), `sessions`, `memories` with unconditional `topic_key` uniqueness, `chunks`, `memory_vectors` (vec0 float[384] cosine embedding with partition key), `memory_fts` (FTS5 lexical index), `entities`, `relations`, `memory_entity_links`, plus project-isolated user prompt history tables `user_messages` and `user_messages_fts`.
+- **Schema v3**: Versioned metadata (`schema_meta`, `SCHEMA_VERSION = 3` with additive v1/v2→v3 migration), `sessions`, `memories` with unconditional `topic_key` uniqueness and date-window indexes `(scope_key, created_at)` / `(scope_key, updated_at)`, `chunks`, `memory_vectors` (vec0 float[384] cosine embedding with partition key), `memory_fts` (FTS5 lexical index), `entities`, `relations`, `memory_entity_links`, project-isolated user prompt history tables `user_messages` (with `(project_key, created_at)` index) and `user_messages_fts`, plus completely isolated workflow-archive tables `workflow_archives` (`workflow_type IN ('planned', 'direct')`), `workflow_archive_chunks`, `workflow_archive_vectors` (`vec0` float[384] cosine), and `workflow_archive_fts` (`fts5` over `slug`, `summary`, `artifacts_markdown`).
 - **Project Identity**: Exact home directory resolves to global scope (`["global"]`); descendant directories resolve via trusted `.pi/memory.json` (actionable error if invalid or empty), name-ordered normalized git remote (standard SSH/HTTPS only, unsupported remotes reject explicitly), or folder name fallback.
 - **Session Lifecycle**: Normal sessions activate only on first user message (`message_start` where role is user), never on load/start/selection. Normal shutdown (`new`, `quit`, `resume`, `fork`) closes activated sessions. Reload preserves parent session state.
 - **Subagent Invocation Lease Protocol**: Optional runtime-local lease rendezvous (`memory:invocation:bind:v1`) over child EventBus. Immutable per-attempt identity, activation on first user message, in-flight operation fencing, terminal child session cleanup (empty sessions deleted; sessions with retained active or soft-deleted knowledge preserved closed). Reload coordinates clean runner drain and lease termination without timeouts or deadlocks.
@@ -206,7 +207,13 @@ Graph entity IDs are strings from `memory_entity`, not integer memory IDs. Entit
 
 ## Architecture and Scope (MINI-005)
 
-- **Ten Agent-Facing Tools (`src/tools/`)**:
+- **Eleven Agent-Facing Tools (`src/tools/`)**:
+  - `memory_archive`: Always-active unified workflow-archive traceability tool (`save|search|list|get|reindex`) backed by isolated schema v3 tables (zero `memory_search`, `memory_context`, HUD, or diagnostics pollution).
+    - `action: save` accepts mutually exclusive sources: **Planned mode** (`change_dir`, auto-deriving `workflow_type: 'planned'`, deterministic sorted Markdown `# Artifact: <relPath>`, manifest, `slug`, and earliest `started_at` from change files / `flow.json` `authorization.at`, rejecting symlinks/non-regular files/payloads `> 4 MiB`) or **Direct mode** (`markdown_content` `<= 4 MiB` + required `slug`, setting `workflow_type: 'direct'`, synthetic `direct.md` manifest, and `started_at = finished_at` unless overridden). Both modes require non-empty `summary` and a Git-verified `commit` (resolved to 40-char lowercase SHA via `git rev-parse --verify`), normalize `[started_at, finished_at]` to UTC `YYYY-MM-DD HH:MM:SS`, automatically link active project `memories` (`scope_key`) and `user_messages` (`project_key`; empty with warning in global scope), and run 3-phase atomic save-and-embed strictly over `summary` (never embedding full `artifacts_markdown`).
+    - `action: search` (`hybrid` default, `semantic`, `fts5`) searches strictly isolated archive tables (`summary`-only vectors + full-Markdown/summary/slug FTS5) with project-local default, local-first `global: true`, visible `fts5` fallback when E5 is unavailable, and `workflow_type` on every result.
+    - `action: list` returns reverse-chronological (`finished_at DESC, id DESC`) archive summaries with optional `slug`, `commit`, `workflow_type` (`planned` | `direct`), and `global: true` filters bound into continuation cursors.
+    - `action: get` returns archive metadata (`workflow_type`, `summary`, linked memory/prompt IDs, manifest) and losslessly byte/code-point paginated `artifacts_markdown` strictly bounded `<= 6144` serialized bytes per page.
+    - `action: reindex` retries pending `summary`-only archive embeddings by single `id` or bounded sequential batch (`<= 5`) with optional `global: true`.
   - `memory_save`: Saves durable English memory or executes reindex. Save requires `title`, `content`, `type`; returns compact confirmation without echoing submitted text. Reindex rejects textual fields and supports specific ID or sequential bulk (<= 5 memories). Explicit user request required for `session_summary` saving with reserved key `session/<session-id>/summary`.
   - `memory_search`: Multi-modal search (`hybrid` default, `semantic`, `fts5`, `graph`). Enforces query for non-graph and `entity_id` for graph. Contradictory arguments rejected. Excerpts bounded <= 5 memories per page.
   - `memory_get`: Retrieves full active memory title and content progressively. Bounded pages sliced on Unicode code-point boundaries with opaque stateless cursors. Soft-deleted memories hidden.

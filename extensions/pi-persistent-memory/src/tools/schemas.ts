@@ -108,3 +108,60 @@ export const HistorySchema = Type.Object(
   },
   { additionalProperties: false },
 );
+
+export const ArchiveSchema = Type.Object(
+  {
+    action: Type.String({
+      enum: ['save', 'search', 'get', 'list', 'reindex'],
+      description: 'Workflow archive action: save persists Planned (change_dir) or Direct (markdown_content) archive; search queries archives; list browses reverse-chronologically; get paginates full Markdown; reindex retries summary embeddings',
+    }),
+    change_dir: Type.Optional(Type.String({
+      description: 'Planned Workflow change directory path (mutually exclusive with markdown_content); derives workflow_type=planned, sorted Markdown, slug, and started_at',
+    })),
+    markdown_content: Type.Optional(Type.String({
+      description: 'Direct Orchestrator Markdown payload <= 4 MiB (mutually exclusive with change_dir); requires slug and derives workflow_type=direct with synthetic direct.md manifest',
+    })),
+    workflow_type: Type.Optional(Type.String({
+      enum: ['planned', 'direct'],
+      description: 'Optional filter for action=list only (planned or direct); derived automatically and forbidden on save, search, get, and reindex',
+    })),
+    summary: Type.Optional(Type.String({
+      description: 'Non-empty English semantic summary required for action=save; embedded exclusively into 384-d summary-only archive vectors',
+    })),
+    commit: Type.Optional(Type.String({
+      description: 'Verified Git commit SHA (7-40 hex chars) required for action=save (normalized to 40-char lowercase) or optional commit filter for action=list',
+    })),
+    slug: Type.Optional(Type.String({
+      description: 'Archive slug matching /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/: required for Direct save, optional override for Planned save, or optional filter for action=list',
+    })),
+    started_at: Type.Optional(Type.String({
+      description: 'Optional UTC ISO-8601 or SQLite UTC window start for action=save; Planned auto-derives from earliest artifact/flow.json, Direct defaults to finished_at',
+    })),
+    finished_at: Type.Optional(Type.String({
+      description: 'Optional UTC ISO-8601 or SQLite UTC window end for action=save; defaults to current UTC time and must not precede started_at',
+    })),
+    query: Type.Optional(Type.String({
+      description: 'Non-empty English query required for action=search across archive summary vectors and full-Markdown FTS5 index',
+    })),
+    mode: Type.Optional(Type.String({
+      enum: ['hybrid', 'semantic', 'fts5'],
+      description: 'Search mode for action=search: hybrid (default), semantic (summary vectors), or fts5 (lexical slug/summary/full Markdown without E5)',
+    })),
+    id: Type.Optional(Type.Integer({
+      minimum: 1,
+      description: 'Positive integer archive ID required for action=get and optional single-record target for action=reindex',
+    })),
+    limit: Type.Optional(Type.Integer({
+      minimum: 1,
+      maximum: 20,
+      description: 'Optional page size limit (1 to 20) for action=search (default 5) or action=list (default 10)',
+    })),
+    cursor: Type.Optional(Type.String({
+      description: 'Opaque base64url continuation cursor returned by a prior search, list, get, or bulk reindex call; keep selectors unchanged and never invent',
+    })),
+    global: Type.Optional(Type.Boolean({
+      description: 'Expand search, list, get, or bulk reindex reads across projects and global scope; forbidden as true on action=save',
+    })),
+  },
+  { additionalProperties: false },
+);

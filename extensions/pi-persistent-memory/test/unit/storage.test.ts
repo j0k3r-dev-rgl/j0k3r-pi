@@ -89,16 +89,18 @@ test('M1-A01: initSchema creates versioned schema idempotently and reports versi
       initSchema(db);
 
       const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
-      assert.equal(meta.version, 2);
+      assert.equal(meta.version, 3);
     });
 
-    // Incompatible version mismatch
-    withDatabase(dbPath, (db) => {
-      db.prepare('UPDATE schema_meta SET version = 99;').run();
-      assert.throws(() => {
-        initSchema(db);
-      }, (err) => err instanceof SchemaVersionMismatchError);
-    });
+    // Incompatible version mismatch (0, 4, 99)
+    for (const badVersion of [0, 4, 99]) {
+      withDatabase(dbPath, (db) => {
+        db.prepare('UPDATE schema_meta SET version = ?;').run(badVersion);
+        assert.throws(() => {
+          initSchema(db);
+        }, (err) => err instanceof SchemaVersionMismatchError);
+      });
+    }
   } finally {
     cleanup();
   }
@@ -153,12 +155,12 @@ test('MINI-001: initSchema upgrades v1 schema to v2 additively preserving existi
       `);
     });
 
-    // 2. Run initSchema which must migrate to v2
+    // 2. Run initSchema which must migrate to v3
     withDatabase(dbPath, (db) => {
       initSchema(db);
 
       const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
-      assert.equal(meta.version, 2);
+      assert.equal(meta.version, 3);
 
       // Verify existing memory is intact
       const mem = db.prepare('SELECT * FROM memories WHERE id = 1;').get() as any;
@@ -590,7 +592,7 @@ test('M1-A01: Concurrent fresh database initialization across multiple workers s
         const journal = db.prepare('PRAGMA journal_mode;').get() as { journal_mode: string };
         assert.equal(journal.journal_mode, 'wal');
         const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
-        assert.equal(meta.version, 2);
+        assert.equal(meta.version, 3);
       });
     } finally {
       cleanup();
@@ -893,6 +895,162 @@ test('M1-A01: openDatabase propagates noncontention errors immediately without r
   });
   const elapsed = Date.now() - start;
   assert.ok(elapsed < 1000, `Expected fast failure for noncontention error, got ${elapsed}ms`);
+});
+
+test('MINI-001: Fresh schema v3 initializes isolated workflow archive tables, virtual tables, indexes, and CHECK constraint', () => {
+  const { dbPath, cleanup } = createTempDb();
+  try {
+    withDatabase(dbPath, (db) => {
+      initSchema(db);
+
+      const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
+      assert.equal(meta.version, 3);
+
+      // Verify all four isolated archive tables/virtual tables exist
+      const tables = db
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'workflow_archive%';")
+        .all() as Array<{ name: string }>;
+      const tableNames = new Set(tables.map((t) => t.name));
+      for (const expected of [
+        'workflow_archives',
+        'workflow_archive_chunks',
+        'workflow_archive_vectors',
+        'workflow_archive_fts',
+      ]) {
+        assert.ok(tableNames.has(expected), `Expected table ${expected} in schema v3`);
+      }
+
+      // Verify supporting indexes exist on workflow_archives, memories, and user_messages
+      const allIndexes = db
+        .prepare("SELECT name, tbl_name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL;")
+        .all() as Array<{ name: string; tbl_name: string; sql: string }>;
+
+      const hasIndexOn = (table: string, cols: string[]) =>
+        allIndexes.some(
+          (idx) =>
+            idx.tbl_name === table &&
+            cols.every((col) => idx.sql.toLowerCase().includes(col.toLowerCase())),
+        );
+
+      assert.ok(hasIndexOn('workflow_archives', ['scope_key', 'finished_at']), 'workflow_archives (scope_key, finished_at) index missing');
+      assert.ok(hasIndexOn('workflow_archives', ['scope_key', 'workflow_type', 'finished_at']), 'workflow_archives (scope_key, workflow_type, finished_at) index missing');
+      assert.ok(hasIndexOn('memories', ['scope_key', 'created_at']), 'memories (scope_key, created_at) index missing');
+      assert.ok(hasIndexOn('memories', ['scope_key', 'updated_at']), 'memories (scope_key, updated_at) index missing');
+      assert.ok(hasIndexOn('user_messages', ['project_key', 'created_at']), 'user_messages (project_key, created_at) index missing');
+
+      // Verify workflow_type CHECK constraint accepts 'planned' and 'direct' and rejects invalid values
+      activateSession(db, 'sess-v3-check', '["project","p1"]', 'normal');
+      const insertSql = `
+        INSERT INTO workflow_archives (
+          scope_key, project_key, workflow_type, slug, commit_sha, summary,
+          artifacts_markdown, artifacts_manifest_json, started_at, finished_at,
+          linked_memory_ids_json, linked_prompt_ids_json, content_version,
+          indexing_status, session_id, created_at, updated_at
+        ) VALUES (
+          '["project","p1"]', 'git:/repo', ?, 'slug-1',
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'Summary',
+          '# Doc', '[]', '2026-01-01 00:00:00', '2026-01-01 01:00:00',
+          '[]', '[]', 1, 'pending', 'sess-v3-check',
+          datetime('now'), datetime('now')
+        );
+      `;
+      db.prepare(insertSql).run('planned');
+      db.prepare(insertSql).run('direct');
+
+      for (const badType of ['invalid', '', 'manual', 'PLANNED']) {
+        assert.throws(() => {
+          db.prepare(insertSql).run(badType);
+        }, /CHECK constraint failed/i, `workflow_type='${badType}' must be rejected by CHECK constraint`);
+      }
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test('MINI-001: initSchema upgrades v2 schema to v3 additively preserving sessions, memories, and user_messages', () => {
+  const { dbPath, cleanup } = createTempDb();
+  try {
+    // 1. Seed a v2 database with existing session, memory, and user_message
+    withDatabase(dbPath, (db) => {
+      db.exec(`
+        CREATE TABLE schema_meta (
+          version INTEGER PRIMARY KEY,
+          updated_at TEXT NOT NULL
+        );
+        INSERT INTO schema_meta (version, updated_at) VALUES (2, datetime('now'));
+
+        CREATE TABLE sessions (
+          id TEXT PRIMARY KEY,
+          scope_key TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          status TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          closed_at TEXT
+        );
+
+        CREATE TABLE memories (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          scope_key TEXT NOT NULL,
+          title TEXT NOT NULL,
+          content TEXT NOT NULL,
+          type TEXT NOT NULL,
+          topic_key TEXT,
+          content_version INTEGER NOT NULL DEFAULT 1,
+          deleted_at TEXT,
+          indexing_status TEXT NOT NULL DEFAULT 'pending',
+          pending_reason TEXT,
+          session_id TEXT NOT NULL,
+          invoking_parent_session_id TEXT,
+          invocation_id TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (session_id) REFERENCES sessions(id)
+        );
+
+        CREATE TABLE user_messages (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          session_id TEXT NOT NULL,
+          project_key TEXT NOT NULL,
+          content TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (session_id) REFERENCES sessions(id)
+        );
+
+        INSERT INTO sessions (id, scope_key, kind, status, created_at, updated_at)
+        VALUES ('sess-v2', '["project","p2"]', 'normal', 'open', datetime('now'), datetime('now'));
+
+        INSERT INTO memories (scope_key, title, content, type, session_id, created_at, updated_at)
+        VALUES ('["project","p2"]', 'Existing v2 Memory', 'Retained across v2->v3 upgrade', 'decision', 'sess-v2', datetime('now'), datetime('now'));
+
+        INSERT INTO user_messages (session_id, project_key, content, created_at)
+        VALUES ('sess-v2', 'git:/repo-v2', 'Retained v2 prompt', datetime('now'));
+      `);
+    });
+
+    // 2. Run initSchema to migrate v2 -> v3
+    withDatabase(dbPath, (db) => {
+      initSchema(db);
+
+      const meta = db.prepare('SELECT version FROM schema_meta;').get() as { version: number };
+      assert.equal(meta.version, 3);
+
+      const mem = db.prepare('SELECT title, content FROM memories WHERE id = 1;').get() as any;
+      assert.equal(mem.title, 'Existing v2 Memory');
+      assert.equal(mem.content, 'Retained across v2->v3 upgrade');
+
+      const msg = db.prepare('SELECT content FROM user_messages WHERE id = 1;').get() as any;
+      assert.equal(msg.content, 'Retained v2 prompt');
+
+      const archiveTable = db
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='workflow_archives';")
+        .get() as any;
+      assert.ok(archiveTable, 'workflow_archives must be created during v2->v3 migration');
+    });
+  } finally {
+    cleanup();
+  }
 });
 
 

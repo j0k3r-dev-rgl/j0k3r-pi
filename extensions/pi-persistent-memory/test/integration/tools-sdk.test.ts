@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync, symlinkSync, statSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, symlinkSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -39,7 +40,7 @@ function createTempFixture(name: string): { dir: string; dbPath: string; cleanup
   };
 }
 
-test('Activation: Pi autodiscovers the root entrypoint and registers ten tools without storage or network activity', async () => {
+test('Activation: Pi autodiscovers the root entrypoint and registers eleven tools without storage or network activity', async () => {
   const { dir, dbPath, cleanup } = createTempFixture('discovery');
   const originalFetch = globalThis.fetch;
   const storageState = () => existsSync(DEFAULT_DB_PATH)
@@ -66,7 +67,7 @@ test('Activation: Pi autodiscovers the root entrypoint and registers ten tools w
     assert.deepEqual(loaded.errors, []);
     assert.equal(loaded.extensions.length, 1);
     assert.deepEqual([...loaded.extensions[0].tools.keys()].sort(), [
-      'memory_context', 'memory_delete', 'memory_deleted_list', 'memory_entity',
+      'memory_archive', 'memory_context', 'memory_delete', 'memory_deleted_list', 'memory_entity',
       'memory_get', 'memory_history', 'memory_relation', 'memory_restore', 'memory_save', 'memory_search',
     ]);
     assert.equal(existsSync(dbPath), false);
@@ -95,7 +96,7 @@ test('Activation: session startup reports registered memory tools without creati
     createMemoryExtension(dbPath, { client: new OfflineE5Client() })(pi);
     assert.ok(handlers.has('session_start'), 'Registered tools should publish their own status');
     for (const handler of handlers.get('session_start')!) await handler({}, ctx);
-    assert.equal(statuses.get('pi-persistent-memory'), 'memory · 10 tools');
+    assert.equal(statuses.get('pi-persistent-memory'), 'memory · 11 tools');
     assert.equal(existsSync(dbPath), false);
     for (const handler of handlers.get('session_shutdown')!) await handler({ reason: 'quit' }, ctx);
     assert.equal(statuses.get('pi-persistent-memory'), undefined);
@@ -734,5 +735,141 @@ test('M6-A02: public SDK save preserves committed text and distinguishes cancell
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('MINI-003: memory_archive enforces session_not_active gate and runs all 5 actions end-to-end via MemoryLifecycle', async () => {
+  const { dir, dbPath, cleanup } = createTempFixture('archive-lifecycle');
+  try {
+    // Prepare a real Git repo in dir
+    execFileSync('git', ['init'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir, stdio: 'ignore' });
+    writeFileSync(join(dir, 'README.md'), '# Repo\n', 'utf8');
+    execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'initial'], { cwd: dir, stdio: 'ignore' });
+    const commitSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+
+    // Prepare a Planned change directory
+    const changeDir = join(dir, 'openspec', 'changes', 'sdk-planned-change');
+    mkdirSync(changeDir, { recursive: true });
+    writeFileSync(join(changeDir, 'plan.md'), '# Plan\n\nSDK_PLANNED_TOKEN_991\n', 'utf8');
+
+    const lifecycle = new MemoryLifecycle(dbPath, { client: new OfflineE5Client() });
+    const tools = createMemoryTools(lifecycle);
+    const archiveTool = tools.find((t) => t.name === 'memory_archive')!;
+    assert.ok(archiveTool, 'memory_archive must be registered');
+    assert.equal((archiveTool as any).exposure, undefined, 'memory_archive must be always-active');
+
+    // 1. Before session activation -> fails with session_not_active without creating DB
+    await assert.rejects(
+      async () => {
+        await archiveTool.execute(
+          'call-arch-before',
+          { action: 'list' },
+          undefined,
+          undefined,
+          { cwd: dir } as any,
+        );
+      },
+      /session_not_active/,
+    );
+    assert.equal(existsSync(dbPath), false, 'DB must not be created before first user message');
+
+    // 2. Activate session
+    const ctx = {
+      sessionId: 'sess-archive-sdk-1',
+      cwd: dir,
+      isProjectTrusted: () => true,
+    };
+    await lifecycle.handleMessageStart({ message: { role: 'user' } }, ctx);
+    assert.equal(existsSync(dbPath), true);
+
+    // 3. Save Planned archive
+    const savePlanned = await archiveTool.execute(
+      'call-arch-save-planned',
+      {
+        action: 'save',
+        change_dir: changeDir,
+        summary: 'Completed SDK planned archive workflow',
+        commit: commitSha.slice(0, 7),
+      },
+      undefined,
+      undefined,
+      ctx as any,
+    );
+    assert.equal(savePlanned.isError, false);
+    const plannedDetails = savePlanned.details as any;
+    assert.ok(plannedDetails.id > 0);
+    assert.equal(plannedDetails.archive_id, plannedDetails.id);
+    assert.equal(plannedDetails.workflow_type, 'planned');
+    assert.equal(plannedDetails.commit_sha, commitSha);
+    assert.equal(plannedDetails.committed, true);
+    assert.equal(plannedDetails.indexing_status, 'indexed');
+
+    // 4. Save Direct archive
+    const saveDirect = await archiveTool.execute(
+      'call-arch-save-direct',
+      {
+        action: 'save',
+        markdown_content: '# Direct SDK Fix\n\nSDK_DIRECT_TOKEN_772\n',
+        slug: 'sdk-direct-fix',
+        summary: 'Completed SDK direct fix',
+        commit: commitSha,
+      },
+      undefined,
+      undefined,
+      ctx as any,
+    );
+    assert.equal(saveDirect.isError, false);
+    const directDetails = saveDirect.details as any;
+    assert.equal(directDetails.workflow_type, 'direct');
+    assert.equal(directDetails.slug, 'sdk-direct-fix');
+
+    // 5. List filtered by workflow_type
+    const listDirect = await archiveTool.execute(
+      'call-arch-list-direct',
+      { action: 'list', workflow_type: 'direct' },
+      undefined,
+      undefined,
+      ctx as any,
+    );
+    assert.equal(listDirect.isError, false);
+    assert.match((listDirect.content[0] as any).text, /sdk-direct-fix/);
+    assert.doesNotMatch((listDirect.content[0] as any).text, /sdk-planned-change/);
+
+    // 6. Search full Markdown via FTS5
+    const searchRes = await archiveTool.execute(
+      'call-arch-search',
+      { action: 'search', query: 'SDK_PLANNED_TOKEN_991', mode: 'fts5' },
+      undefined,
+      undefined,
+      ctx as any,
+    );
+    assert.equal(searchRes.isError, false);
+    assert.match((searchRes.content[0] as any).text, /sdk-planned-change/);
+
+    // 7. Get archive detail
+    const getRes = await archiveTool.execute(
+      'call-arch-get',
+      { action: 'get', id: directDetails.id },
+      undefined,
+      undefined,
+      ctx as any,
+    );
+    assert.equal(getRes.isError, false);
+    assert.match((getRes.content[0] as any).text, /SDK_DIRECT_TOKEN_772/);
+
+    // 8. Reindex single archive
+    const reindexRes = await archiveTool.execute(
+      'call-arch-reindex',
+      { action: 'reindex', id: plannedDetails.id },
+      undefined,
+      undefined,
+      ctx as any,
+    );
+    assert.equal(reindexRes.isError, false);
+  } finally {
+    cleanup();
   }
 });

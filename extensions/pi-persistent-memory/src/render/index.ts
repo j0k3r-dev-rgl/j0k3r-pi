@@ -148,6 +148,26 @@ function callArguments(toolName: string, args: any): string {
       return args?.action === 'get'
         ? `#${args?.id ?? ''}`
         : [args?.query ? `"${args.query}"` : 'recent', args?.session_id ? `session:${args.session_id}` : ''].filter(Boolean).join(' ');
+    case 'memory_archive': {
+      const act = args?.action ?? 'list';
+      if (act === 'save') {
+        const modeTag = args?.change_dir ? '[planned]' : args?.markdown_content ? '[direct]' : '';
+        return ['save', modeTag, args?.slug ? `"${args.slug}"` : '', args?.commit ? String(args.commit).slice(0, 12) : ''].filter(Boolean).join(' ');
+      }
+      if (act === 'search') {
+        return ['search', args?.query ? `"${args.query}"` : '', args?.mode ? `[${args.mode}]` : ''].filter(Boolean).join(' ');
+      }
+      if (act === 'get') {
+        return ['get', args?.id !== undefined ? `#${args.id}` : ''].filter(Boolean).join(' ');
+      }
+      if (act === 'list') {
+        return ['list', args?.workflow_type ? `[${args.workflow_type}]` : '', args?.slug ? `"${args.slug}"` : '', args?.global ? 'all projects' : ''].filter(Boolean).join(' ');
+      }
+      if (act === 'reindex') {
+        return `reindex ${args?.id !== undefined ? `#${args.id}` : args?.global ? 'all projects' : 'pending'}`;
+      }
+      return String(act);
+    }
     default:
       return '';
   }
@@ -180,6 +200,32 @@ function resultSummary(toolName: string, details: any): string {
       return details?.action === 'get'
         ? `Retrieved message #${details.id}`
         : `Found ${details?.count ?? 0} message(s)`;
+    case 'memory_archive': {
+      const act = details?.action;
+      const wfType = details?.workflow_type ? ` [${details.workflow_type}]` : '';
+      const aid = details?.archive_id ?? details?.id;
+      if (act === 'save') {
+        const sha = details?.commit_sha ? ` · ${String(details.commit_sha).slice(0, 12)}` : '';
+        const status = details?.indexing_status === 'indexed' ? 'indexed' : 'pending indexing';
+        return `Saved archive${aid !== undefined ? ` #${aid}` : ''}${wfType}${sha} (${status})`;
+      }
+      if (act === 'search') {
+        const fallback = details?.actual_mode && details?.requested_mode && details.actual_mode !== details.requested_mode
+          ? ` · fallback:${details.actual_mode}`
+          : '';
+        return `Found ${details?.count ?? 0} archive(s)${fallback}`;
+      }
+      if (act === 'get') {
+        return `Retrieved archive${aid !== undefined ? ` #${aid}` : ''}${wfType}`;
+      }
+      if (act === 'list') {
+        return `Listed ${details?.count ?? 0} archive(s)${wfType}`;
+      }
+      if (act === 'reindex') {
+        return `Reindexed ${details?.processed ?? 0} archive(s) (${details?.succeeded ?? 0} ok, ${details?.failed ?? 0} failed)`;
+      }
+      return `Archive completed${aid !== undefined ? ` #${aid}` : ''}${wfType}`;
+    }
     default:
       return 'Completed';
   }

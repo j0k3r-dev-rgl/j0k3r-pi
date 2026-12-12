@@ -131,12 +131,13 @@ function createMockOpContext(dbPath: string, scope: Scope, sessionId = 'test-ses
   };
 }
 
-test('M5-A01: Exactly ten tools register with valid provider-compatible flat schemas and additionalProperties false', () => {
+test('M5-A01: Exactly eleven tools register with valid provider-compatible flat schemas and additionalProperties false', () => {
   const tools = createMemoryTools();
-  assert.equal(tools.length, 10);
+  assert.equal(tools.length, 11);
 
   const registeredNames = tools.map((t) => t.name).sort();
   const expectedNames = [
+    'memory_archive',
     'memory_context',
     'memory_delete',
     'memory_deleted_list',
@@ -151,6 +152,10 @@ test('M5-A01: Exactly ten tools register with valid provider-compatible flat sch
   assert.deepEqual(registeredNames, expectedNames);
   assert.deepEqual(TOOL_NAMES.slice().sort(), expectedNames);
 
+  // memory_archive must be always-active (not deferred)
+  const archiveTool = tools.find((t) => t.name === 'memory_archive')!;
+  assert.equal((archiveTool as any).exposure, undefined, 'memory_archive must be always-active (no exposure: deferred)');
+
   for (const tool of tools) {
     const schema = tool.parameters as any;
     assert.equal(schema.type, 'object', `Tool ${tool.name} must have root Type.Object`);
@@ -159,7 +164,7 @@ test('M5-A01: Exactly ten tools register with valid provider-compatible flat sch
   }
 });
 
-test('Memory guidance: all nine registered tools expose actionable prompt guidelines and parameter help', () => {
+test('Memory guidance: all eleven registered tools expose actionable prompt guidelines and parameter help', () => {
   for (const tool of createMemoryTools()) {
     assert.ok(tool.promptGuidelines?.length, `${tool.name} must provide guidelines to Pi and lean subagents`);
     for (const guideline of tool.promptGuidelines!) {
@@ -169,6 +174,14 @@ test('Memory guidance: all nine registered tools expose actionable prompt guidel
     for (const [name, property] of Object.entries((tool.parameters as any).properties)) {
       assert.ok((property as any).description?.length > 15, `${tool.name}.${name} needs actionable help`);
     }
+  }
+});
+
+test('Memory guidance: memory_archive documents both Planned (change_dir) and Direct (markdown_content) archival modes', () => {
+  const archive = createMemoryTools().find((tool) => tool.name === 'memory_archive')!;
+  const guidance = [archive.description, ...(archive.promptGuidelines ?? [])].join(' ');
+  for (const concept of [/change_dir/, /markdown_content/, /summary/, /commit/, /workflow_type/]) {
+    assert.match(guidance, concept, `memory_archive guidance must mention ${concept}`);
   }
 });
 

@@ -217,9 +217,9 @@ test('M5-A07: Width safety across terminals (0, 1, 2, 10, 20, 80) with CJK/emoji
   });
 });
 
-test('All ten memory tools carry compactToolRenderingVersion: 1 and use one transparent cyan inline row and lossless expanded text', () => {
+test('All eleven memory tools carry compactToolRenderingVersion: 1 and use one transparent cyan inline row and lossless expanded text', () => {
   const tools = createMemoryTools();
-  assert.equal(tools.length, 10);
+  assert.equal(tools.length, 11);
   for (const tool of tools) {
     assert.equal((tool as any).compactToolRenderingVersion, 1, tool.name);
     assert.equal(tool.renderShell, 'self', tool.name);
@@ -377,4 +377,146 @@ test('M5-A07: Error, empty, and partial states render deliberately without hints
     delTool.renderCall!(null as any, undefined as any, undefined as any).render(80);
     delTool.renderResult!(null as any, undefined as any, undefined as any, undefined as any).render(80);
   });
+});
+
+test('MINI-003: memory_archive renders all 5 actions with workflow_type, continuation, error, partial, and width safety', () => {
+  const archiveTool = createMemoryTools().find((t) => t.name === 'memory_archive')!;
+  assert.ok(archiveTool, 'memory_archive tool must be registered');
+  assert.equal((archiveTool as any).compactToolRenderingVersion, 1);
+  assert.equal(archiveTool.renderShell, 'self');
+
+  const cases: Array<{
+    name: string;
+    args: Record<string, unknown>;
+    details: Record<string, unknown>;
+    text: string;
+    isError?: boolean;
+    expectCollapsed?: RegExp[];
+  }> = [
+    {
+      name: 'save planned',
+      args: { action: 'save', change_dir: 'openspec/changes/my-change', summary: 'Planned summary', commit: 'abcdef1' },
+      details: {
+        action: 'save',
+        id: 7,
+        archive_id: 7,
+        workflow_type: 'planned',
+        slug: 'my-change',
+        commit_sha: 'abcdef1234567890abcdef1234567890abcdef12',
+        indexing_status: 'indexed',
+      },
+      text: 'Archive [7] saved (planned)',
+      expectCollapsed: [/planned/i],
+    },
+    {
+      name: 'save direct pending',
+      args: { action: 'save', markdown_content: '# Direct', slug: 'quick-fix', summary: 'Direct summary', commit: 'abcdef1' },
+      details: {
+        action: 'save',
+        id: 8,
+        archive_id: 8,
+        workflow_type: 'direct',
+        slug: 'quick-fix',
+        commit_sha: 'abcdef1234567890abcdef1234567890abcdef12',
+        indexing_status: 'pending',
+      },
+      text: 'Archive [8] saved (direct); indexing pending',
+      expectCollapsed: [/direct/i],
+    },
+    {
+      name: 'search with continuation',
+      args: { action: 'search', query: 'schema migration', mode: 'hybrid' },
+      details: { action: 'search', count: 3, has_more: true, next_cursor: 'SECRET_CURSOR' },
+      text: '[7] my-change (planned)\nSummary snippet',
+      expectCollapsed: [/memory_archive/],
+    },
+    {
+      name: 'list filtered by workflow_type',
+      args: { action: 'list', workflow_type: 'direct' },
+      details: { action: 'list', count: 2, workflow_type: 'direct', has_more: false },
+      text: '[8] quick-fix (direct)',
+      expectCollapsed: [/direct/i],
+    },
+    {
+      name: 'get detail',
+      args: { action: 'get', id: 7 },
+      details: { action: 'get', id: 7, workflow_type: 'planned', offset: 0, page_bytes: 120, total_bytes: 120, has_more: false },
+      text: 'Archive [7] my-change (planned)\n\n# Artifact: plan.md\nBody content',
+      expectCollapsed: [/planned/i],
+    },
+    {
+      name: 'reindex batch',
+      args: { action: 'reindex' },
+      details: { action: 'reindex', processed: 2, succeeded: 2, failed: 0, remaining: 0, has_more: false },
+      text: 'Reindexed 2 archive(s): 2 indexed, 0 failed',
+      expectCollapsed: [/memory_archive/],
+    },
+    {
+      name: 'error state',
+      args: { action: 'save', change_dir: 'missing', summary: 'x', commit: 'deadbeef' },
+      details: { error: 'invalid_commit: commit not found' },
+      text: 'Error: invalid_commit: commit not found',
+      isError: true,
+      expectCollapsed: [/invalid_commit/],
+    },
+  ];
+
+  for (const tc of cases) {
+    const comp = new ToolExecutionComponent(
+      'memory_archive',
+      `call-${tc.name}`,
+      tc.args,
+      {},
+      archiveTool as any,
+      { requestRender() {} } as any,
+      process.cwd(),
+    );
+
+    // Partial state
+    comp.updateResult({ content: [{ type: 'text', text: 'Working...' }], isError: false }, true);
+    const partial = comp.render(100);
+    assert.ok(partial.length > 0, `${tc.name} partial must render`);
+    assertTransparentAndUnboxed(partial);
+    assertNoHints(partial);
+
+    // Completed collapsed state
+    comp.updateResult(
+      { content: [{ type: 'text', text: tc.text }], details: tc.details, isError: Boolean(tc.isError) },
+      false,
+    );
+    const collapsed = comp.render(140);
+    const collapsedPlain = plainLines(collapsed).join(' ');
+    assert.match(collapsedPlain, /🧠 memory_archive.*───/, `${tc.name} collapsed header`);
+    for (const pattern of tc.expectCollapsed ?? []) {
+      assert.match(collapsedPlain, pattern, `${tc.name} collapsed must match ${pattern}`);
+    }
+    assertTransparentAndUnboxed(collapsed);
+    assertNoHints(collapsed);
+
+    // Expanded state preserves exact body text including blank lines
+    comp.setExpanded(true);
+    const expanded = comp.render(140);
+    assert.deepEqual(
+      expanded.map((l) => l.replace(/\x1b\[[0-9;]*m/g, '')).filter((l) => l.length > 0),
+      tc.text.split('\n').map((l) => ` ${l}`),
+      `${tc.name} expanded body`,
+    );
+    assertTransparentAndUnboxed(expanded);
+    assertNoHints(expanded);
+
+    // Width safety across narrow and standard terminals
+    for (const width of [0, 1, 2, 10, 20, 80]) {
+      for (const exp of [false, true]) {
+        comp.setExpanded(exp);
+        const lines = comp.render(width);
+        if (width === 0) {
+          assert.equal(lines.length, 0, `${tc.name} width 0 must emit 0 lines`);
+        } else {
+          for (const line of lines) {
+            assert.ok(visibleWidth(line) <= width, `${tc.name} width ${width} (expanded=${exp}) exceeded: ${visibleWidth(line)}`);
+          }
+        }
+      }
+    }
+  }
 });

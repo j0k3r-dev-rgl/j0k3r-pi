@@ -25,7 +25,7 @@ export function initSchema(db: DatabaseSync): void {
 
     const row = db.prepare('SELECT version FROM schema_meta LIMIT 1;').get() as { version?: number } | undefined;
     if (row && typeof row.version === 'number') {
-      if (row.version === 1) {
+      if (row.version === 1 || row.version === 2) {
         db.prepare(`
           UPDATE schema_meta SET version = ?, updated_at = datetime('now');
         `).run(SCHEMA_VERSION);
@@ -161,6 +161,79 @@ export function initSchema(db: DatabaseSync): void {
         content='user_messages',
         content_rowid='id'
       );
+
+      CREATE TABLE IF NOT EXISTS workflow_archives (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        scope_key TEXT NOT NULL,
+        project_key TEXT,
+        workflow_type TEXT NOT NULL CHECK (workflow_type IN ('planned', 'direct')),
+        slug TEXT NOT NULL,
+        commit_sha TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        artifacts_markdown TEXT NOT NULL,
+        artifacts_manifest_json TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        finished_at TEXT NOT NULL,
+        linked_memory_ids_json TEXT NOT NULL DEFAULT '[]',
+        linked_prompt_ids_json TEXT NOT NULL DEFAULT '[]',
+        content_version INTEGER NOT NULL DEFAULT 1,
+        indexing_status TEXT NOT NULL DEFAULT 'pending' CHECK (indexing_status IN ('pending', 'indexed', 'failed')),
+        pending_reason TEXT,
+        session_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_workflow_archives_scope_finished
+        ON workflow_archives(scope_key, finished_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_workflow_archives_scope_type_finished
+        ON workflow_archives(scope_key, workflow_type, finished_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_workflow_archives_scope_status
+        ON workflow_archives(scope_key, indexing_status, id);
+      CREATE INDEX IF NOT EXISTS idx_workflow_archives_slug
+        ON workflow_archives(scope_key, slug);
+      CREATE INDEX IF NOT EXISTS idx_workflow_archives_commit
+        ON workflow_archives(scope_key, commit_sha);
+
+      CREATE TABLE IF NOT EXISTS workflow_archive_chunks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        archive_id INTEGER NOT NULL,
+        chunk_index INTEGER NOT NULL,
+        chunk_text TEXT NOT NULL,
+        start_char INTEGER NOT NULL,
+        end_char INTEGER NOT NULL,
+        token_count INTEGER NOT NULL,
+        content_version INTEGER NOT NULL,
+        model_id TEXT NOT NULL,
+        model_revision TEXT NOT NULL,
+        dimensions INTEGER NOT NULL,
+        normalized INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (archive_id) REFERENCES workflow_archives(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_workflow_archive_chunks_archive_id
+        ON workflow_archive_chunks(archive_id);
+
+      CREATE VIRTUAL TABLE IF NOT EXISTS workflow_archive_vectors USING vec0(
+        embedding float[384] distance_metric=cosine,
+        +scope_key text
+      );
+
+      CREATE VIRTUAL TABLE IF NOT EXISTS workflow_archive_fts USING fts5(
+        slug,
+        summary,
+        artifacts_markdown,
+        content='workflow_archives',
+        content_rowid='id'
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_memories_scope_created
+        ON memories(scope_key, created_at);
+      CREATE INDEX IF NOT EXISTS idx_memories_scope_updated
+        ON memories(scope_key, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_user_messages_project_created
+        ON user_messages(project_key, created_at);
     `);
 
     db.exec('COMMIT;');

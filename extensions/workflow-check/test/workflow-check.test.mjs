@@ -665,14 +665,35 @@ test('MINI-002: surface attributes legacy Parallel Units, staged Apply Sequence,
   assert.throws(() => recordWorkflow(f2.dir, 'baseline', {}, { maxBaselineFiles: 2 }), /safety cap/i);
 });
 
-function verifiedArchiveFixture(t, slug = 'demo-change') {
+function initGitRepoWithCommit(root, filesToAdd = ['src/code.js']) {
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  git('init', '-q');
+  git('config', 'user.name', 'Test User');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'commit.gpgsign', 'false');
+  git('add', '--', ...filesToAdd);
+  git('commit', '-q', '-m', 'fixture commit');
+  return git('rev-parse', 'HEAD').trim();
+}
+
+function verifiedArchiveFixture(t, slug = 'demo-change', { git = true, verify = true, withContract = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'pi-workflow-archive-'));
   const dir = join(root, 'openspec', 'changes', slug);
   mkdirSync(dir, { recursive: true });
   mkdirSync(join(root, 'src'), { recursive: true });
   const contract = readFileSync(new URL('../../../skills/subagent-artifact-contracts/SKILL.md', import.meta.url), 'utf8');
   const template = contract.split('### `plan.md`')[1].split('### `apply.md`')[0].match(/```markdown\n([\s\S]*?)\n```/)[1];
-  writeFileSync(join(dir, 'plan.md'), template.replaceAll('/absolute/workspace/root', root));
+  let planText = template.replaceAll('/absolute/workspace/root', root);
+  let contractPath = null;
+  if (withContract) {
+    contractPath = join(root, 'docs', 'contract.md');
+    mkdirSync(join(root, 'docs'), { recursive: true });
+    writeFileSync(contractPath, '# Pinned Contract\n');
+    planText = planText
+      .replace(`- Allowed Paths:\n  - ${root}/src/**`, `- Allowed Paths:\n  - ${root}/src/**\n  - ${root}/docs/**`)
+      .replace('## Risks & Constraints', `## Project Contracts\n- ${contractPath}\n\n## Risks & Constraints`);
+  }
+  writeFileSync(join(dir, 'plan.md'), planText);
   writeFileSync(join(dir, 'discovery.md'), '## Workflow Status\n- Status: READY\n- Blockers: None\n\n### EVID-001: Fact\n- Fact: Verified\n');
   mkdirSync(join(dir, 'evidence'), { recursive: true });
   writeFileSync(join(dir, 'evidence/note.txt'), 'preserved evidence\n');
@@ -682,50 +703,137 @@ function verifiedArchiveFixture(t, slug = 'demo-change') {
   recordWorkflow(dir, 'authorize', { author: 'j0k3r', reference: 'user:apply-ok', plan_sha256: plan.plan_sha256 });
   writeFileSync(join(dir, 'apply.md'), '## Workflow Status\n- Status: READY\n- Blockers: None\n\n## Implementation Summary\nMINI-001\n');
   recordWorkflow(dir, 'candidate', { executors: ['impl-session'], files: [file] });
-  writeFileSync(join(dir, 'verify.md'), '## Workflow Status\n- Status: READY\n- Blockers: None\n\n## Verification Result\nVerification Result: PASS\n## Evidence Matrix\n| MINI-001 | node --test | PASS |\n');
-  recordWorkflow(dir, 'verify', { executor: 'verify-session' });
+  if (verify) {
+    writeFileSync(join(dir, 'verify.md'), '## Workflow Status\n- Status: READY\n- Blockers: None\n\n## Verification Result\nVerification Result: PASS\n## Evidence Matrix\n| MINI-001 | node --test | PASS |\n');
+    recordWorkflow(dir, 'verify', { executor: 'verify-session' });
+  }
+  const commitSha = git ? initGitRepoWithCommit(root, ['src/code.js']) : null;
+  const receipt = JSON.parse(readFileSync(join(dir, 'flow.json'), 'utf8'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  return { root, dir, file, slug };
+  return { root, dir, file, slug, commitSha, planSha: plan.plan_sha256, receipt, contractPath };
 }
 
-test('MINI-003: archive atomically moves verified change tree, verifies post-move integrity, records metadata, and keeps archived deliver passing', (t) => {
+test('MINI-004: archive verifies Git commit and archive_id, deletes openspec/changes/<slug> with zero openspec/archive created, and supports CLI parity', (t) => {
   const f = verifiedArchiveFixture(t);
+  const shortUpperCommit = f.commitSha.slice(0, 10).toUpperCase();
   const archived = recordWorkflow(f.dir, 'archive', {
     author: 'j0k3r',
     reference: 'user:archive-approved',
-    date: '2026-11-25',
+    commit: shortUpperCommit,
+    archive_id: 42,
   });
-  const expectedDest = join(f.root, 'openspec', 'archive', '2026-11-25', f.slug);
+  assert.equal(archived.contract_count, 1);
+  assert.equal(archived.plan_sha256, f.planSha);
+  assert.equal(archived.slug, f.slug);
   assert.equal(archived.source, f.dir);
-  assert.equal(archived.destination, expectedDest);
+  assert.equal(archived.deleted, true);
+  assert.equal(archived.commit_sha, f.commitSha);
+  assert.match(archived.commit_sha, /^[0-9a-f]{40}$/);
+  assert.equal(archived.archive_id, 42);
   assert.ok(archived.archived_files >= 5);
+  assert.equal(archived.candidate_sha256, f.receipt.implementation.sha256);
+  assert.equal(archived.artifact_sha256, f.receipt.verification.artifact_sha256);
+  assert.equal(archived.destination, undefined);
   assert.throws(() => readdirSync(f.dir), /ENOENT/);
-  assert.equal(readFileSync(join(expectedDest, 'evidence/note.txt'), 'utf8'), 'preserved evidence\n');
-  assert.equal(readdirSync(expectedDest).some((name) => name.endsWith('.tmp')), false);
-  const receipt = JSON.parse(readFileSync(join(expectedDest, 'flow.json'), 'utf8'));
-  assert.equal(receipt.archive.author, 'j0k3r');
-  assert.equal(receipt.archive.reference, 'user:archive-approved');
-  assert.equal(receipt.archive.source, f.dir);
-  assert.equal(receipt.archive.destination, expectedDest);
-  assert.equal(receipt.archive.candidate_sha256, receipt.implementation.sha256);
-  assert.equal(receipt.archive.artifact_sha256, receipt.verification.artifact_sha256);
-  // Archived directory still passes deliver check
-  checkWorkflow(expectedDest, 'deliver');
+  assert.throws(() => readdirSync(join(f.root, 'openspec', 'archive')), /ENOENT/);
 
-  // CLI archive parity with default UTC date
+  // CLI archive parity with --commit and --archive-id
   const f2 = verifiedArchiveFixture(t, 'cli-archive-demo');
-  assert.equal(cliMain(['archive', f2.dir, '--author', 'j0k3r', '--reference', 'cli:archive-ok']), 0);
-  const utcToday = new Date().toISOString().slice(0, 10);
-  const cliDest = join(f2.root, 'openspec', 'archive', utcToday, 'cli-archive-demo');
-  checkWorkflow(cliDest, 'deliver');
+  assert.equal(
+    cliMain(['archive', f2.dir, '--author', 'j0k3r', '--reference', 'cli:archive-ok', '--commit', f2.commitSha.slice(0, 7), '--archive-id', '99']),
+    0,
+  );
+  assert.throws(() => readdirSync(f2.dir), /ENOENT/);
+  assert.throws(() => readdirSync(join(f2.root, 'openspec', 'archive')), /ENOENT/);
 });
 
-test('MINI-003: archive fails closed without mutating source on missing approval, drift, wrong path, destination collision, symlinks, cross-device, or rename failure', (t) => {
-  // Missing author/reference or invalid date
+test('MINI-004: archive fails closed without mutating source on invalid commit, non-Git root, invalid archive_id, legacy date, failing deliver, drift, symlink, or rmSync failure', (t) => {
   const f = verifiedArchiveFixture(t);
-  assert.throws(() => recordWorkflow(f.dir, 'archive', { author: '', reference: 'ref' }), /author and reference/i);
-  assert.throws(() => recordWorkflow(f.dir, 'archive', { author: 'j0k3r', reference: '   ' }), /author and reference/i);
-  assert.throws(() => recordWorkflow(f.dir, 'archive', { author: 'j0k3r', reference: 'ref', date: '2026-02-31' }), /YYYY-MM-DD|date/i);
+  const assertIntact = (fixtureObj = f) => {
+    assert.ok(readdirSync(fixtureObj.dir).includes('plan.md'), 'change_dir must remain intact');
+    assert.equal(readFileSync(join(fixtureObj.dir, 'evidence/note.txt'), 'utf8'), 'preserved evidence\n');
+    assert.throws(() => readdirSync(join(fixtureObj.root, 'openspec', 'archive')), /ENOENT/);
+  };
+
+  // Missing or whitespace-only author/reference (including Unicode whitespace)
+  for (const bad of [
+    { author: '', reference: 'ref' },
+    { author: '   ', reference: 'ref' },
+    { author: '\u00A0', reference: 'ref' },
+    { author: 'j0k3r', reference: '' },
+    { author: 'j0k3r', reference: '   ' },
+    { author: 'j0k3r', reference: '\u00A0' },
+  ]) {
+    assert.throws(
+      () => recordWorkflow(f.dir, 'archive', { ...bad, commit: f.commitSha, archive_id: 1 }),
+      /author|reference/i,
+    );
+    assertIntact();
+  }
+
+  // Missing, malformed, flag-like, NUL, non-existent, or non-commit Git object
+  const treeSha = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: f.root, encoding: 'utf8' }).trim();
+  for (const badCommit of [
+    undefined,
+    null,
+    '',
+    '   ',
+    '\u00A0',
+    'abc123',
+    'g'.repeat(40),
+    'a'.repeat(41),
+    '--all',
+    '-n',
+    '--verify',
+    `${f.commitSha}\0`,
+    'deadbeef1234',
+    treeSha,
+    1234567,
+  ]) {
+    assert.throws(
+      () => recordWorkflow(f.dir, 'archive', { author: 'j0k3r', reference: 'ok', commit: badCommit, archive_id: 1 }),
+      /commit|git/i,
+      `commit ${String(badCommit)} should be rejected`,
+    );
+    assertIntact();
+  }
+
+  // Non-Git plan.root fails closed
+  const nonGit = verifiedArchiveFixture(t, 'non-git-demo', { git: false });
+  assert.throws(
+    () => recordWorkflow(nonGit.dir, 'archive', { author: 'j0k3r', reference: 'ok', commit: 'a'.repeat(40), archive_id: 1 }),
+    /git|commit|repository/i,
+  );
+  assertIntact(nonGit);
+
+  // Missing or invalid archive_id
+  for (const badId of [undefined, null, 0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, '1', '42', true, {}]) {
+    assert.throws(
+      () => recordWorkflow(f.dir, 'archive', { author: 'j0k3r', reference: 'ok', commit: f.commitSha, archive_id: badId }),
+      /archive_id|archive id|integer/i,
+      `archive_id ${String(badId)} should be rejected`,
+    );
+    assertIntact();
+  }
+
+  // CLI rejects missing/invalid --commit, missing/invalid --archive-id, and legacy --date
+  for (const cliArgs of [
+    ['archive', f.dir, '--author', 'j0k3r', '--reference', 'ok'],
+    ['archive', f.dir, '--author', 'j0k3r', '--reference', 'ok', '--commit', f.commitSha],
+    ['archive', f.dir, '--author', 'j0k3r', '--reference', 'ok', '--archive-id', '1'],
+    ['archive', f.dir, '--author', 'j0k3r', '--reference', 'ok', '--commit', '--all', '--archive-id', '1'],
+    ['archive', f.dir, '--author', 'j0k3r', '--reference', 'ok', '--commit', 'deadbeef1234', '--archive-id', '1'],
+    ['archive', f.dir, '--author', 'j0k3r', '--reference', 'ok', '--commit', f.commitSha, '--archive-id', '0'],
+    ['archive', f.dir, '--author', 'j0k3r', '--reference', 'ok', '--commit', f.commitSha, '--archive-id', '-1'],
+    ['archive', f.dir, '--author', 'j0k3r', '--reference', 'ok', '--commit', f.commitSha, '--archive-id', '1.5'],
+    ['archive', f.dir, '--author', 'j0k3r', '--reference', 'ok', '--commit', f.commitSha, '--archive-id', '01'],
+    ['archive', f.dir, '--author', 'j0k3r', '--reference', 'ok', '--commit', f.commitSha, '--archive-id', 'abc'],
+    ['archive', f.dir, '--author', 'j0k3r', '--reference', 'ok', '--commit', f.commitSha, '--archive-id', '1', '--date', '2026-11-25'],
+  ]) {
+    const exitCode = cliMain(cliArgs);
+    assert.ok(exitCode === 1 || exitCode === 2, `CLI should reject with exit code 1 or 2 (got ${exitCode}): ${cliArgs.join(' ')}`);
+    assertIntact();
+  }
 
   // Non-openspec/changes/<slug> source path
   const wrongLoc = fixture(t);
@@ -737,57 +845,68 @@ test('MINI-003: archive fails closed without mutating source on missing approval
   recordWorkflow(wrongLoc.dir, 'candidate', { executors: ['impl'], files: [wf] });
   writeFileSync(join(wrongLoc.dir, 'verify.md'), '## Workflow Status\n- Status: READY\n- Blockers: None\n\n## Verification Result\nVerification Result: PASS\n## Evidence Matrix\n| MINI-001 | ok | PASS |\n');
   recordWorkflow(wrongLoc.dir, 'verify', { executor: 'rev' });
-  assert.throws(() => recordWorkflow(wrongLoc.dir, 'archive', { author: 'j0k3r', reference: 'ok' }), /openspec\/changes/i);
+  const wrongCommit = initGitRepoWithCommit(wrongLoc.root, ['src/code.js']);
+  assert.throws(
+    () => recordWorkflow(wrongLoc.dir, 'archive', { author: 'j0k3r', reference: 'ok', commit: wrongCommit, archive_id: 1 }),
+    /openspec\/changes/i,
+  );
+  assert.ok(readdirSync(wrongLoc.dir).includes('plan.md'));
+
+  // Failing deliver (unverified change) blocks without mutating source
+  const unverified = verifiedArchiveFixture(t, 'unverified-demo', { verify: false });
+  assert.throws(
+    () => recordWorkflow(unverified.dir, 'archive', { author: 'j0k3r', reference: 'ok', commit: unverified.commitSha, archive_id: 1 }),
+    /verify|deliver|Missing/i,
+  );
+  assertIntact(unverified);
 
   // Drifted candidate blocks archive without mutating source
   writeFileSync(f.file, 'export const one = 2;\n');
-  assert.throws(() => recordWorkflow(f.dir, 'archive', { author: 'j0k3r', reference: 'ok', date: '2026-11-25' }), /drift|changed/i);
+  assert.throws(
+    () => recordWorkflow(f.dir, 'archive', { author: 'j0k3r', reference: 'ok', commit: f.commitSha, archive_id: 1 }),
+    /drift|changed/i,
+  );
+  assertIntact();
   writeFileSync(f.file, 'export const one = 1;\n');
 
-  // Existing destination collision blocks without overwrite/merge
-  const collidingDest = join(f.root, 'openspec', 'archive', '2026-11-25', f.slug);
-  mkdirSync(collidingDest, { recursive: true });
-  writeFileSync(join(collidingDest, 'keep.txt'), 'do not overwrite\n');
-  assert.throws(() => recordWorkflow(f.dir, 'archive', { author: 'j0k3r', reference: 'ok', date: '2026-11-25' }), /already exists/i);
-  assert.equal(readFileSync(join(collidingDest, 'keep.txt'), 'utf8'), 'do not overwrite\n');
-  rmSync(join(f.root, 'openspec', 'archive'), { recursive: true, force: true });
+  // Contract DRIFT blocks archive without mutating source
+  const withContract = verifiedArchiveFixture(t, 'contract-drift-demo', { withContract: true });
+  writeFileSync(withContract.contractPath, '# Mutated Contract\n');
+  assert.throws(
+    () => recordWorkflow(withContract.dir, 'archive', { author: 'j0k3r', reference: 'ok', commit: withContract.commitSha, archive_id: 1 }),
+    /drift|contract/i,
+  );
+  assertIntact(withContract);
 
   // Unexpected symlink inside source dir
   const badLink = join(f.dir, 'evil-link');
   symlinkSync(f.file, badLink);
-  assert.throws(() => recordWorkflow(f.dir, 'archive', { author: 'j0k3r', reference: 'ok', date: '2026-11-25' }), /symlink/i);
-  rmSync(badLink);
-
-  // Symlinked openspec/archive redirect
-  const outsideTarget = join(f.root, 'outside-archive');
-  mkdirSync(outsideTarget);
-  symlinkSync(outsideTarget, join(f.root, 'openspec', 'archive'));
-  assert.throws(() => recordWorkflow(f.dir, 'archive', { author: 'j0k3r', reference: 'ok', date: '2026-11-25' }), /symlink/i);
-  rmSync(join(f.root, 'openspec', 'archive'));
-
-  // Cross-filesystem device mismatch fails closed with no copy/delete fallback and zero mutation
   assert.throws(
-    () => recordWorkflow(f.dir, 'archive', { author: 'j0k3r', reference: 'ok', date: '2026-11-25' }, {
-      devFor: (targetPath) => (targetPath === f.dir ? 100 : 200),
-    }),
-    /same-filesystem|different device|copy\/delete/i,
+    () => recordWorkflow(f.dir, 'archive', { author: 'j0k3r', reference: 'ok', commit: f.commitSha, archive_id: 1 }),
+    /symlink/i,
   );
-  assert.ok(readdirSync(f.dir).includes('plan.md'));
-  assert.throws(() => readdirSync(join(f.root, 'openspec', 'archive')), /ENOENT/);
+  rmSync(badLink);
+  assertIntact();
 
-  // Simulated EXDEV on renameSync cleans up newly created empty date dir and leaves source intact
+  // Failing rmSync hook throwing an error fails closed and leaves dir untouched
   assert.throws(
-    () => recordWorkflow(f.dir, 'archive', { author: 'j0k3r', reference: 'ok', date: '2026-11-25' }, {
-      renameSync: () => {
-        const err = new Error('EXDEV: cross-device link not permitted');
-        err.code = 'EXDEV';
-        throw err;
+    () => recordWorkflow(f.dir, 'archive', { author: 'j0k3r', reference: 'ok', commit: f.commitSha, archive_id: 1 }, {
+      rmSync: () => {
+        throw new Error('simulated rmSync EACCES');
       },
     }),
-    /EXDEV|same-filesystem|copy\/delete/i,
+    /simulated rmSync EACCES/i,
   );
-  assert.ok(readdirSync(f.dir).includes('plan.md'));
-  assert.throws(() => readdirSync(join(f.root, 'openspec', 'archive', '2026-11-25')), /ENOENT/);
+  assertIntact();
+
+  // No-op rmSync hook leaving dir present fails post-delete ENOENT verification
+  assert.throws(
+    () => recordWorkflow(f.dir, 'archive', { author: 'j0k3r', reference: 'ok', commit: f.commitSha, archive_id: 1 }, {
+      rmSync: () => {},
+    }),
+    /delete|still exists|ENOENT|remove/i,
+  );
+  assertIntact();
 });
 
 test('MINI-004: workflow_check snapshot and surface losslessly paginate 90+ files and return BLOCKED on DRIFT/violations with full report', async (t) => {
@@ -892,24 +1011,43 @@ test('MINI-004: workflow_check snapshot and surface losslessly paginate 90+ file
   assert.ok(queued.every((p) => p === join(f.dir, 'flow.json')));
 });
 
-test('MINI-004: strict parameter validation and AbortSignal enforcement on new workflow_check and workflow_record operations', async (t) => {
+test('MINI-004: strict parameter validation, destructiveHint, and AbortSignal enforcement on workflow_check and workflow_record archive operations', async (t) => {
   const f = verifiedArchiveFixture(t, 'tool-strict-check');
   const checkTool = createWorkflowCheckTool();
   const recordTool = createWorkflowRecordTool(async (_path, callback) => callback());
   const runCheck = (params, signal) => checkTool.execute('c', { change_dir: f.dir, ...params }, signal, undefined, { cwd: f.root });
   const runRecord = (params, signal) => recordTool.execute('r', { change_dir: f.dir, ...params }, signal, undefined, { cwd: f.root });
 
+  // workflow_record marks destructiveHint: true because archive deletes openspec/changes/<slug>
+  assert.equal(recordTool.annotations?.destructiveHint, true);
+
   // baseline_id only allowed for phase="surface"
   await assert.rejects(() => runCheck({ phase: 'plan', baseline_id: 'baseline-1' }), /Invalid workflow_check/);
   await assert.rejects(() => runCheck({ phase: 'snapshot', baseline_id: 'baseline-1' }), /Invalid workflow_check/);
   await assert.rejects(() => runCheck({ phase: 'surface', baseline_id: '   ' }), /Invalid workflow_check/);
 
-  // Strict allowlists on baseline and archive
+  // Strict allowlists on baseline and archive (commit & archive_id required; legacy date & unknown fields rejected)
   await assert.rejects(() => runRecord({ action: 'baseline', author: 'j0k3r' }), /Invalid workflow_record/);
   await assert.rejects(() => runRecord({ action: 'baseline', label: '   ' }), /Invalid workflow_record/);
   await assert.rejects(() => runRecord({ action: 'archive', author: 'j0k3r' }), /Invalid workflow_record/);
-  await assert.rejects(() => runRecord({ action: 'archive', author: 'j0k3r', reference: 'ok', date: 'bad-date' }), /Invalid workflow_record/);
-  await assert.rejects(() => runRecord({ action: 'archive', author: 'j0k3r', reference: 'ok', label: 'nope' }), /Invalid workflow_record/);
+  await assert.rejects(() => runRecord({ action: 'archive', author: 'j0k3r', reference: 'ok' }), /Invalid workflow_record/);
+  await assert.rejects(() => runRecord({ action: 'archive', author: 'j0k3r', reference: 'ok', commit: f.commitSha }), /Invalid workflow_record/);
+  await assert.rejects(() => runRecord({ action: 'archive', author: 'j0k3r', reference: 'ok', archive_id: 1 }), /Invalid workflow_record/);
+  await assert.rejects(() => runRecord({ action: 'archive', author: 'j0k3r', reference: 'ok', commit: f.commitSha, archive_id: 1, date: '2026-11-25' }), /Invalid workflow_record/);
+  await assert.rejects(() => runRecord({ action: 'archive', author: 'j0k3r', reference: 'ok', commit: f.commitSha, archive_id: 1, label: 'nope' }), /Invalid workflow_record/);
+  await assert.rejects(() => runRecord({ action: 'archive', author: 'j0k3r', reference: 'ok', commit: '--all', archive_id: 1 }), /Invalid workflow_record/);
+  await assert.rejects(() => runRecord({ action: 'archive', author: 'j0k3r', reference: 'ok', commit: 'abc123', archive_id: 1 }), /Invalid workflow_record/);
+  await assert.rejects(() => runRecord({ action: 'archive', author: 'j0k3r', reference: 'ok', commit: '   ', archive_id: 1 }), /Invalid workflow_record/);
+  await assert.rejects(() => runRecord({ action: 'archive', author: 'j0k3r', reference: 'ok', commit: f.commitSha, archive_id: 0 }), /Invalid workflow_record/);
+  await assert.rejects(() => runRecord({ action: 'archive', author: 'j0k3r', reference: 'ok', commit: f.commitSha, archive_id: -5 }), /Invalid workflow_record/);
+  await assert.rejects(() => runRecord({ action: 'archive', author: 'j0k3r', reference: 'ok', commit: f.commitSha, archive_id: 1.5 }), /Invalid workflow_record/);
+  await assert.rejects(() => runRecord({ action: 'archive', author: 'j0k3r', reference: 'ok', commit: f.commitSha, archive_id: '1' }), /Invalid workflow_record/);
+
+  // Non-existent Git commit blocks cleanly via workflow_record without deleting dir
+  const missingCommitRes = await runRecord({ action: 'archive', author: 'j0k3r', reference: 'ok', commit: 'deadbeef1234', archive_id: 1 });
+  assert.equal(missingCommitRes.isError, true);
+  assert.equal(missingCommitRes.details.status, 'BLOCKED');
+  assert.ok(readdirSync(f.dir).includes('plan.md'));
 
   // AbortSignal respected on baseline, archive, snapshot, surface
   const aborted = new AbortController();
@@ -917,13 +1055,48 @@ test('MINI-004: strict parameter validation and AbortSignal enforcement on new w
   await assert.rejects(() => runCheck({ phase: 'snapshot' }, aborted.signal), { name: 'AbortError' });
   await assert.rejects(() => runCheck({ phase: 'surface' }, aborted.signal), { name: 'AbortError' });
   await assert.rejects(() => runRecord({ action: 'baseline' }, aborted.signal), { name: 'AbortError' });
-  await assert.rejects(() => runRecord({ action: 'archive', author: 'j0k3r', reference: 'ok' }, aborted.signal), { name: 'AbortError' });
+  await assert.rejects(
+    () => runRecord({ action: 'archive', author: 'j0k3r', reference: 'ok', commit: f.commitSha, archive_id: 1 }, aborted.signal),
+    { name: 'AbortError' },
+  );
+  assert.ok(readdirSync(f.dir).includes('plan.md'));
 
-  // Valid archive through workflow_record tool succeeds
-  const archived = await runRecord({ action: 'archive', author: 'j0k3r', reference: 'user:archive-ok', date: '2026-11-25' });
+  // Valid archive through workflow_record tool deletes change_dir and returns commit_sha & archive_id
+  const archived = await runRecord({
+    action: 'archive',
+    author: 'j0k3r',
+    reference: 'user:archive-ok',
+    commit: f.commitSha.slice(0, 8).toUpperCase(),
+    archive_id: 17,
+  });
   assert.equal(archived.isError, false);
   assert.equal(archived.details.status, 'PASS');
-  assert.equal(archived.details.destination, join(f.root, 'openspec', 'archive', '2026-11-25', f.slug));
+  assert.equal(archived.details.action, 'archive');
+  assert.equal(archived.details.deleted, true);
+  assert.equal(archived.details.archive_id, 17);
+  assert.equal(archived.details.commit_sha, f.commitSha);
+  assert.equal(archived.details.source, f.dir);
+  assert.equal(archived.details.destination, undefined);
+  assert.ok(archived.content[0].text.includes(f.commitSha));
+  assert.ok(archived.content[0].text.includes('17'));
+  assert.throws(() => readdirSync(f.dir), /ENOENT/);
+  assert.throws(() => readdirSync(join(f.root, 'openspec', 'archive')), /ENOENT/);
+});
+
+test('MINI-004: workflow-check preserves zero runtime dependencies and zero sibling-extension imports', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.dependencies, undefined);
+  const srcFiles = [
+    '../index.ts',
+    '../src/core/flow-check.ts',
+    '../src/tools/workflow-check.ts',
+    '../src/tools/workflow-record.ts',
+    '../src/render/index.ts',
+  ];
+  for (const rel of srcFiles) {
+    const content = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    assert.doesNotMatch(content, /pi-persistent-memory|better-sqlite3/, `${rel} must remain independent of sibling extensions and SQLite`);
+  }
 });
 
 function sorted(paths) {

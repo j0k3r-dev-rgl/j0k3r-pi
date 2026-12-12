@@ -23,6 +23,7 @@ interface NormalGeneration {
   sessionId: string;
   scope: Scope;
   scopeKey: string;
+  cwd: string;
   abortController: AbortController;
 }
 
@@ -121,6 +122,7 @@ export class MemoryLifecycle {
       sessionId,
       scope,
       scopeKey,
+      cwd,
       abortController: new AbortController(),
     };
 
@@ -198,6 +200,7 @@ export class MemoryLifecycle {
           isChild: true,
           invokingParentSessionId: capability.identity.invokingParentSessionId,
           invocationId: capability.identity.invocationId,
+          cwd: lease.childContext?.cwd ?? ctx?.cwd,
           signal: capability.signal,
           assertActive: capability.assertActive,
           dbPath: this.dbPath,
@@ -234,6 +237,7 @@ export class MemoryLifecycle {
       scope: gen.scope,
       scopeKey: gen.scopeKey,
       isChild: false,
+      cwd: ctx?.cwd ?? gen.cwd,
       signal: combinedSignal,
       assertActive,
       dbPath: this.dbPath,

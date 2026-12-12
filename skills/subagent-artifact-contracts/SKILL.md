@@ -4,12 +4,12 @@ description: "define canonical discovery and Planned Workflow Markdown artifacts
 license: Apache-2.0
 metadata:
   author: j0k3r
-  version: "3.1"
+  version: "4.0"
 registry:
   category: "workflow"
   domains: "subagents, markdown-artifacts, openspec, handoff-contracts, execution-scope"
-  paths: "subagents/**/*.md, openspec/changes/**/*.md, openspec/archive/**/*.md, skills/subagent-artifact-contracts/SKILL.md, skills/work-workflow/SKILL.md, AGENTS.md"
-  keywords: "subagent artifact contract, compact handoff, handoff format, discovery.md, artifact path, next action, workflow status, execution scope, planned-workflow, apply.md, verify.md"
+  paths: "subagents/**/*.md, openspec/changes/**/*.md, skills/subagent-artifact-contracts/SKILL.md, skills/work-workflow/SKILL.md, AGENTS.md"
+  keywords: "subagent artifact contract, compact handoff, handoff format, discovery.md, artifact path, next action, workflow status, execution scope, planned-workflow, apply.md, verify.md, workflow archive summary, memory_archive"
   phases: "apply, verify, archive"
   related: "work-workflow, skill-authoring"
   priority: 94
@@ -83,6 +83,15 @@ Every governed delegated result returns **only**:
 ```
 
 No trailing prose. If output path authority is missing, return `BLOCKED` with `Artifact: None`.
+
+### Workflow Archive Summary
+
+Archive traceability is orchestrator-authored through the always-active `memory_archive` (`save|search|get|list|reindex`) tool, which persists complete workflow Markdown plus a dedicated embedding `summary` in isolated `workflow_*` tables (`workflow_type` `planned` | `direct`) with zero `memory_search` pollution.
+
+- **`summary` contract** (required in both modes): concise plain English optimized for a 384-d E5 embedding, covering the `slug` and goal, completed `MINI-###` deliverables (or Direct Orchestrator change outcomes), key decisions and constraints, verification/validation outcome, and the verified Git `commit`, excluding raw secrets, full verbatim Markdown dumps, and raw logs.
+- **Planned Workflow (2 steps)**: step 1 `memory_archive({ action: "save", change_dir, summary, commit, started_at? })` auto-derives `slug` and `started_at` and stores `workflow_type: "planned"`; require `committed: true` and a positive integer `archive_id`. Step 2 `workflow_record({ change_dir, action: "archive", author, reference, commit, archive_id })` deletes `openspec/changes/<slug>` only after its gates pass (delete-on-archived).
+- **Direct Orchestrator (single step)**: `memory_archive({ action: "save", markdown_content, slug, commit, summary, started_at? })` stores `workflow_type: "direct"` with a synthetic `direct.md` manifest and `started_at` defaults to `finished_at`; no `workflow_record archive`, `flow.json`, or change directory applies.
+- Both modes require non-empty `summary` and a valid Git `commit`; preserve historical `openspec/archive/` directories without automatic migration.
 
 ## Evidence-First File Access
 
@@ -182,7 +191,7 @@ For new Planned changes, compute the continuity snapshot via read-only `workflow
 
 ## Structured Receipt Boundary
 
-`workflow_record` (`authorize|baseline|candidate|verify|archive`) is orchestrator-only and maintains `flow.json` plus approved atomic archive; `workflow_check` (`plan|apply|verify|deliver|snapshot|surface`) is read-only for orchestrator and authorized workers. Receipts complement Markdown contracts—never invent session IDs or migrate historical changes solely to add `flow.json`.
+`workflow_record` (`authorize|baseline|candidate|verify|archive`) is orchestrator-only and maintains `flow.json`; its `archive` action deletes `openspec/changes/<slug>` only after the `deliver`, `snapshot` continuity, verified Git `commit`, and positive integer `archive_id` gates pass. `memory_archive` (`save|search|get|list|reindex`) is the always-active `pi-persistent-memory` traceability tool that persists the change Markdown plus the archive `summary` for both `workflow_type` values before any deletion. `workflow_check` (`plan|apply|verify|deliver|snapshot|surface`) is read-only for orchestrator and authorized workers. Receipts complement Markdown contracts—never invent session IDs or migrate historical changes solely to add `flow.json`.
 
 ## References
 

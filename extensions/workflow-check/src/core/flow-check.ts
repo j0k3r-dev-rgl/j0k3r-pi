@@ -2,12 +2,12 @@
 /** Local Planned Workflow checks. No dependencies, sandbox, or inferred consent. */
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync, readlinkSync, writeFileSync, renameSync, unlinkSync, mkdirSync, rmdirSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, readlinkSync, writeFileSync, renameSync, unlinkSync, rmSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const usage = 'Usage: node flow-check.mjs <check|authorize|baseline|candidate|verify|archive> <change-dir> [--phase plan|apply|verify|deliver|snapshot|surface] [--baseline-id ID_OR_LABEL] [--label LABEL] [--author NAME --reference MESSAGE] [--date YYYY-MM-DD] [--executor SESSION_ID | --executors SESSION_ID ...] [--files ABSOLUTE_PATH ...]';
+const usage = 'Usage: node flow-check.mjs <check|authorize|baseline|candidate|verify|archive> <change-dir> [--phase plan|apply|verify|deliver|snapshot|surface] [--baseline-id ID_OR_LABEL] [--label LABEL] [--author NAME --reference MESSAGE] [--commit SHA --archive-id ID] [--executor SESSION_ID | --executors SESSION_ID ...] [--files ABSOLUTE_PATH ...]';
 const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024;
 const MAX_BASELINE_FILES = 5000;
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -784,15 +784,26 @@ function surfaceOf(receipt, dir, plan, options, hooks) {
     candidate_files,
   };
 }
-function parseArchiveDate(value) {
-  if (value === undefined) return new Date().toISOString().slice(0, 10);
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail('Archive date must be YYYY-MM-DD');
-  const [year, month, day] = value.split('-').map(Number);
-  const parsed = new Date(Date.UTC(year, month - 1, day));
-  if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() + 1 !== month || parsed.getUTCDate() !== day) {
-    fail(`Invalid calendar archive date: ${value}`);
+function resolveArchiveCommit(root, commit) {
+  if (typeof commit !== 'string' || commit.includes('\0') || !/^[0-9a-fA-F]{7,40}$/.test(commit)) {
+    fail('Archive requires a valid Git commit SHA (7-40 hex characters)');
   }
-  return value;
+  const resolved = spawnSync(
+    'git',
+    ['-C', root, 'rev-parse', '--verify', '--quiet', `${commit}^{commit}`],
+    { encoding: 'utf8', shell: false },
+  );
+  if (resolved.error) {
+    fail(`Failed to verify Git commit in ${root}: ${resolved.error.message}`);
+  }
+  if (resolved.status !== 0) {
+    fail(`Git commit does not exist in ${root}: ${commit}`);
+  }
+  const canonical = resolved.stdout.trim().toLowerCase();
+  if (!/^[0-9a-f]{40}$/.test(canonical)) {
+    fail(`Git rev-parse returned invalid commit SHA for ${commit}: ${canonical}`);
+  }
+  return canonical;
 }
 function inventoryTree(rootDir) {
   const files = [];
@@ -818,10 +829,18 @@ function inventoryTree(rootDir) {
   return { files, dirs };
 }
 function archiveChange(receipt, dir, plan, options, hooks) {
+  if (options?.date !== undefined) {
+    fail('Legacy archive date is no longer supported; pass commit and archive_id');
+  }
   const author = typeof options?.author === 'string' ? options.author.trim() : '';
   const reference = typeof options?.reference === 'string' ? options.reference.trim() : '';
   if (!author || !reference) fail('Archive requires explicit author and reference');
-  const archiveDate = parseArchiveDate(options?.date);
+  const commit_sha = resolveArchiveCommit(plan.root, options?.commit);
+  const archive_id = options?.archive_id;
+  if (typeof archive_id !== 'number' || !Number.isSafeInteger(archive_id) || archive_id < 1) {
+    fail('Archive requires a positive safe integer archive_id');
+  }
+  safePath(dir);
   if (!lstatSync(dir).isDirectory()) fail(`Archive source is not a directory: ${dir}`);
   const slug = basename(dir);
   const changesDir = dirname(dir);
@@ -837,130 +856,37 @@ function archiveChange(receipt, dir, plan, options, hooks) {
   ) {
     fail(`Archive source must be an active openspec/changes/<slug> directory matching receipt slug: ${dir}`);
   }
-  // Execute full deliver gate and fresh post-verification continuity recomputation before any mutation.
+  // Execute full deliver gate, fresh post-verification continuity recomputation, and symlink scan before any deletion.
   checkWorkflow(dir, 'deliver');
   const snapshot = checkWorkflow(dir, 'snapshot');
   if (snapshot.continuity_status !== 'MATCH' || snapshot.contracts_status === 'DRIFT') {
     fail('Post-verification continuity drift blocks archive');
   }
   const inventory = inventoryTree(dir);
-  const archiveRoot = join(openspecDir, 'archive');
-  const dateDir = join(archiveRoot, archiveDate);
-  const destDir = join(dateDir, slug);
-  safePath(archiveRoot, true);
-  safePath(dateDir, true);
-  safePath(destDir, true);
-  if (inside(dir, destDir) || inside(destDir, dir)) {
-    fail(`Archive destination must be strictly outside source: ${destDir}`);
-  }
-  let destExists = true;
-  try { lstatSync(destDir); } catch (error) {
-    if (error.code === 'ENOENT') destExists = false;
-    else throw error;
-  }
-  if (destExists) fail(`Archive destination already exists: ${destDir}`);
 
-  const devOf = (target) => (hooks?.devFor ? hooks.devFor(target) : lstatSync(target).dev);
-  let nearestAncestor = dateDir;
-  for (;;) {
-    try {
-      const st = lstatSync(nearestAncestor);
-      if (st.isSymbolicLink()) fail(`Unexpected symlink: ${nearestAncestor}`);
-      if (!st.isDirectory()) fail(`Not a directory: ${nearestAncestor}`);
-      break;
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-      const parent = dirname(nearestAncestor);
-      if (parent === nearestAncestor) fail(`Cannot resolve destination ancestor for ${destDir}`);
-      nearestAncestor = parent;
-    }
-  }
-  if (devOf(dir) !== devOf(nearestAncestor)) {
-    fail(`Archive requires same-filesystem atomic rename; source (${dir}) and destination (${nearestAncestor}) are on different devices (no copy/delete fallback)`);
-  }
+  const doRm = hooks?.rmSync ?? rmSync;
+  doRm(dir, { recursive: true, force: false });
 
-  let createdArchiveRoot = false;
-  let createdDateDir = false;
-  const ensureDir = (target) => {
-    safePath(target, true);
-    try {
-      const st = lstatSync(target);
-      if (st.isSymbolicLink()) fail(`Unexpected symlink: ${target}`);
-      if (!st.isDirectory()) fail(`Not a directory: ${target}`);
-      return false;
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-      mkdirSync(target);
-      return true;
-    }
-  };
-  const doRename = hooks?.renameSync ?? renameSync;
+  // Post-delete verification: confirm directory no longer exists on disk.
+  let stillExists = true;
   try {
-    createdArchiveRoot = ensureDir(archiveRoot);
-    createdDateDir = ensureDir(dateDir);
-    safePath(destDir, true);
-    if (devOf(dir) !== devOf(dateDir)) {
-      fail(`Archive requires same-filesystem atomic rename; source (${dir}) and destination (${dateDir}) are on different devices (no copy/delete fallback)`);
-    }
-    let collision = true;
-    try { lstatSync(destDir); } catch (error) {
-      if (error.code === 'ENOENT') collision = false;
-      else throw error;
-    }
-    if (collision) fail(`Archive destination already exists: ${destDir}`);
-    doRename(dir, destDir);
+    lstatSync(dir);
   } catch (error) {
-    if (createdDateDir) { try { rmdirSync(dateDir); } catch {} }
-    if (createdArchiveRoot) { try { rmdirSync(archiveRoot); } catch {} }
-    if (error?.code === 'EXDEV') {
-      fail(`Archive atomic rename failed with EXDEV (cross-device link not permitted; no copy/delete fallback): ${dir} -> ${destDir}`);
-    }
-    throw error;
-  }
-
-  // Post-move verification
-  const destStat = lstatSync(destDir);
-  if (destStat.isSymbolicLink() || !destStat.isDirectory()) fail(`Post-move verification failed: ${destDir} is not a regular directory`);
-  let sourceStillExists = true;
-  try { lstatSync(dir); } catch (error) {
-    if (error.code === 'ENOENT') sourceStillExists = false;
+    if (error.code === 'ENOENT') stillExists = false;
     else throw error;
   }
-  if (sourceStillExists) fail(`Post-move verification failed: source still exists at ${dir}`);
-  for (const relDir of inventory.dirs) {
-    const movedDir = join(destDir, relDir);
-    const st = lstatSync(movedDir);
-    if (st.isSymbolicLink() || !st.isDirectory()) fail(`Post-move verification failed: expected directory at ${movedDir}`);
+  if (stillExists) {
+    fail(`Post-delete verification failed: change directory still exists at ${dir}`);
   }
-  for (const item of inventory.files) {
-    const movedFile = join(destDir, item.relPath);
-    const st = lstatSync(movedFile);
-    if (st.isSymbolicLink() || !st.isFile()) fail(`Post-move verification failed: expected regular file at ${movedFile}`);
-    const raw = readFileSync(movedFile);
-    if (st.size !== item.size || sha(raw) !== item.sha256) {
-      fail(`Post-move verification failed: integrity mismatch at ${movedFile}`);
-    }
-  }
-  const archivedReceipt = receiptAt(destDir);
-  archivedReceipt.archive = {
-    author,
-    reference,
-    at: new Date().toISOString(),
-    source: dir,
-    destination: destDir,
-    candidate_sha256: snapshot.candidate_sha256,
-    artifact_sha256: receipt.verification.artifact_sha256,
-  };
-  save(destDir, archivedReceipt);
-  if (readdirSync(destDir).some((name) => /^flow\.json\..+\.tmp$/.test(name))) {
-    fail(`Post-move verification failed: temporary receipt residue remains in ${destDir}`);
-  }
-  checkWorkflow(destDir, 'deliver');
+
   return {
     contract_count: plan.ids.length,
     plan_sha256: plan.hash,
+    slug,
     source: dir,
-    destination: destDir,
+    deleted: true,
+    commit_sha,
+    archive_id,
     archived_files: inventory.files.length,
     candidate_sha256: snapshot.candidate_sha256,
     artifact_sha256: receipt.verification.artifact_sha256,
@@ -991,7 +917,7 @@ function argumentsOf(args) {
     baseline: ['label'],
     candidate: ['executor', 'executors', 'files'],
     verify: ['executor'],
-    archive: ['author', 'reference', 'date'],
+    archive: ['author', 'reference', 'commit', 'archive-id'],
   }[command];
   for (let i = 0; i < rest.length; i++) {
     const key = rest[i].slice(2);
@@ -999,6 +925,9 @@ function argumentsOf(args) {
     if (key === 'files' || key === 'executors') {
       options[key] = [];
       while (rest[i + 1] && !rest[i + 1].startsWith('--')) options[key].push(rest[++i]);
+    } else if (key === 'commit' || key === 'archive-id') {
+      if (!rest[i + 1]?.trim() || rest[i + 1].startsWith('--')) fail(`${usage}\n--${key} needs a value`);
+      options[key] = rest[++i];
     } else {
       if (!rest[i + 1]?.trim() || rest[i + 1].startsWith('--')) fail(`${usage}\n--${key} needs a value`);
       options[key] = rest[++i].trim();
@@ -1006,7 +935,8 @@ function argumentsOf(args) {
   }
   if (command === 'check' && !['plan', 'apply', 'verify', 'deliver', 'snapshot', 'surface'].includes(options.phase)) fail(usage);
   if (command === 'check' && options['baseline-id'] && options.phase !== 'surface') fail(usage);
-  if ((command === 'authorize' || command === 'archive') && (!options.author || !options.reference)) fail(usage);
+  if (command === 'authorize' && (!options.author || !options.reference)) fail(usage);
+  if (command === 'archive' && (!options.author || !options.reference || !options.commit || !options['archive-id'])) fail(usage);
   if (command === 'verify' && !options.executor) fail(usage);
   if (command === 'candidate' && ((!options.executor && !options.executors?.length) || (options.executor && options.executors))) fail(usage);
   return { command, dir: resolve(directory), options };
@@ -1104,13 +1034,26 @@ export function main(args) {
     }
     safePath(dir);
     const plan = planAt(dir);
-    const result = recordWorkflow(dir, command, { ...options, plan_sha256: plan.hash, executors: options.executors ?? (options.executor ? [options.executor] : undefined) });
+    const recordOptions = { ...options, plan_sha256: plan.hash, executors: options.executors ?? (options.executor ? [options.executor] : undefined) };
+    if (command === 'archive') {
+      const rawArchiveId = options['archive-id'];
+      if (typeof rawArchiveId !== 'string' || !/^[1-9]\d*$/.test(rawArchiveId)) {
+        fail(`Archive requires a positive integer --archive-id: ${rawArchiveId}`);
+      }
+      const parsedArchiveId = Number(rawArchiveId);
+      if (!Number.isSafeInteger(parsedArchiveId) || parsedArchiveId < 1) {
+        fail(`Archive requires a safe positive integer --archive-id: ${rawArchiveId}`);
+      }
+      delete recordOptions['archive-id'];
+      recordOptions.archive_id = parsedArchiveId;
+    }
+    const result = recordWorkflow(dir, command, recordOptions);
     if (command === 'baseline') {
       console.log(`flow-check: PASS baseline (${result.baseline_id}, ${result.file_count} files)`);
       return 0;
     }
     if (command === 'archive') {
-      console.log(`flow-check: PASS archive (${result.destination})`);
+      console.log(`flow-check: PASS archive (slug=${result.slug}, archive_id=${result.archive_id}, commit_sha=${result.commit_sha}, deleted=${result.deleted}, archived_files=${result.archived_files})`);
       return 0;
     }
     console.log(`flow-check: PASS ${command}`);

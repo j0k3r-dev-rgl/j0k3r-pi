@@ -12,6 +12,7 @@ import {
   EntitySchema,
   RelationSchema,
   HistorySchema,
+  ArchiveSchema,
 } from './schemas.ts';
 import {
   SAVE_TOOL_DESCRIPTION,
@@ -24,6 +25,7 @@ import {
   ENTITY_TOOL_DESCRIPTION,
   RELATION_TOOL_DESCRIPTION,
   HISTORY_TOOL_DESCRIPTION,
+  ARCHIVE_TOOL_DESCRIPTION,
   MEMORY_TOOL_GUIDELINES,
 } from './descriptions.ts';
 import { executeSaveTool } from './save.ts';
@@ -36,6 +38,7 @@ import { executeDeletedListTool } from './deleted-list.ts';
 import { executeEntityTool } from './entity.ts';
 import { executeRelationTool } from './relation.ts';
 import { executeHistoryTool } from './history.ts';
+import { executeArchiveTool } from './archive.ts';
 import { createToolRenderers } from '../render/index.ts';
 
 export const TOOL_NAMES = [
@@ -43,6 +46,7 @@ export const TOOL_NAMES = [
   'memory_search',
   'memory_get',
   'memory_context',
+  'memory_archive',
   'memory_delete',
   'memory_restore',
   'memory_deleted_list',
@@ -96,6 +100,7 @@ export function createMemoryTools(lifecycle?: MemoryLifecycle): ToolDefinition[]
     memory_search: createToolRenderers('memory_search'),
     memory_get: createToolRenderers('memory_get'),
     memory_context: createToolRenderers('memory_context'),
+    memory_archive: createToolRenderers('memory_archive'),
     memory_delete: createToolRenderers('memory_delete'),
     memory_restore: createToolRenderers('memory_restore'),
     memory_deleted_list: createToolRenderers('memory_deleted_list'),
@@ -146,6 +151,15 @@ export function createMemoryTools(lifecycle?: MemoryLifecycle): ToolDefinition[]
       parameters: ContextSchema,
       execute: wrapExecutor('memory_context', executeContextTool),
       ...renderers.memory_context,
+    },
+    {
+      name: 'memory_archive',
+      label: 'Memory: Workflow Archive',
+      description: ARCHIVE_TOOL_DESCRIPTION,
+      promptGuidelines: MEMORY_TOOL_GUIDELINES.memory_archive,
+      parameters: ArchiveSchema,
+      execute: wrapExecutor('memory_archive', executeArchiveTool),
+      ...renderers.memory_archive,
     },
     {
       name: 'memory_delete',

@@ -48,6 +48,11 @@ export const HISTORY_TOOL_DESCRIPTION =
   'Search or fetch human user message history across sessions of the current project only (strictly project-isolated; linked worktrees share history; global fails closed). ' +
   'action="search" lists recent messages or runs lexical query (optional session_id); action="get" fetches full text by positive integer id. Never invent cursors.';
 
+export const ARCHIVE_TOOL_DESCRIPTION =
+  'Persist and query isolated workflow-archive traceability records (separate from memory_search). ' +
+  'action="save" supports two mutually exclusive modes: Planned Workflow via change_dir (workflow_type="planned", auto-derived slug and started_at) or Direct Orchestrator via markdown_content + slug (workflow_type="direct", synthetic direct.md manifest, optional started_at else finished_at); both require non-empty summary (for 384-d summary-only vectors) and a verified Git commit, automatically linking project memories and user prompts within [started_at, finished_at]. ' +
+  'action="search" queries isolated archives (hybrid default, semantic, fts5 over slug/summary/full Markdown); action="list" browses reverse-chronologically with optional slug, commit, workflow_type, and global filters; action="get" returns metadata and bounded 6 KiB paginated full Markdown; action="reindex" retries pending summary-only embeddings.';
+
 // Pi core and lean subagents consume these only for active, allowlisted tools.
 export const MEMORY_TOOL_GUIDELINES = {
   memory_history: [
@@ -80,5 +85,9 @@ export const MEMORY_TOOL_GUIDELINES = {
   ],
   memory_relation: [
     'Use memory_relation only for authorized graph management with verified entity IDs; edge deletion requires explicit authorization.',
+  ],
+  memory_archive: [
+    'Use memory_archive for isolated workflow-archive traceability (never store full workflow Markdown in memory_save): Planned Workflow uses action="save" with change_dir, summary, and verified Git commit before workflow_record archive; Direct Orchestrator uses action="save" with markdown_content, slug, summary, and verified Git commit (no workflow_record archive).',
+    'Use memory_archive search, list (optional workflow_type filter), get (follow next_cursor for full Markdown), and reindex to inspect or recover archived workflows without polluting memory_search.',
   ],
 };

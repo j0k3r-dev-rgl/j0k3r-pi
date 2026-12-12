@@ -214,7 +214,8 @@ export function createWorkflowRenderResult(toolName?: string): NonNullable<ToolD
             violation_count?: number;
             baseline_id?: string;
             file_count?: number;
-            destination?: string;
+            archive_id?: number;
+            commit_sha?: string;
           } | undefined;
           const blocks = Array.isArray(result?.content) ? result.content : [];
           const text = blocks
@@ -235,8 +236,15 @@ export function createWorkflowRenderResult(toolName?: string): NonNullable<ToolD
           } else if (op === 'baseline' && details?.baseline_id) {
             const filePart = details.file_count === undefined ? '' : ` · ${details.file_count} files`;
             detailSuffix = ` · ${details.baseline_id}${filePart}`;
-          } else if (op === 'archive' && typeof details?.destination === 'string' && details.destination.trim()) {
-            detailSuffix = ` · ${inlineText(abbreviateHome(details.destination.trim()))}`;
+          } else if (
+            op === 'archive'
+            && typeof details?.archive_id === 'number'
+            && Number.isSafeInteger(details.archive_id)
+            && details.archive_id >= 1
+            && typeof details?.commit_sha === 'string'
+            && details.commit_sha.trim()
+          ) {
+            detailSuffix = ` · #${details.archive_id} · ${inlineText(details.commit_sha.trim()).slice(0, 12)}`;
           }
           const summaryText = `${status} · ${op}${detailSuffix}${more}`;
           const color = status === 'PASS' || status === 'RECORDED' ? 'success' : 'error';

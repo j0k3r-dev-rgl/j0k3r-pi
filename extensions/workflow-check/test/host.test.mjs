@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, cpSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, cpSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -209,8 +210,17 @@ test('MINI-004: compact TUI rendering shows informative collapsed summaries for 
     {
       def: recordDef,
       args: { action: 'archive', change_dir: '/tmp/openspec/changes/x' },
-      result: { content: [{ type: 'text', text: 'Archive details body' }], details: { status: 'PASS', action: 'archive', destination: '/tmp/openspec/archive/2026-11-25/x' } },
-      expectCollapsed: /PASS · archive · \/tmp\/openspec\/archive\/2026-11-25\/x/,
+      result: {
+        content: [{ type: 'text', text: 'Archive details body' }],
+        details: {
+          status: 'PASS',
+          action: 'archive',
+          archive_id: 42,
+          commit_sha: 'a1b2c3d4e5f6789012345678901234567890abcd',
+          deleted: true,
+        },
+      },
+      expectCollapsed: /PASS · archive · #42 · a1b2c3d4e5f6/,
     },
   ];
 
@@ -284,10 +294,29 @@ test('MINI-004: real Pi host end-to-end lifecycle executes plan -> authorize -> 
   await run('workflow_record', { action: 'verify', executor: 'e2e-reviewer' });
   await run('workflow_check', { phase: 'deliver' });
 
-  const archived = await run('workflow_record', { action: 'archive', author: 'fixture-user', reference: 'e2e:archive-ok', date: '2026-11-25' });
-  const destDir = join(root, 'openspec', 'archive', '2026-11-25', 'full-e2e-demo');
-  assert.equal(archived.details.destination, destDir);
-  await run('workflow_check', { phase: 'deliver' }, destDir);
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  git('init', '-q');
+  git('config', 'user.name', 'Test User');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'commit.gpgsign', 'false');
+  git('add', 'src/code.js', 'src/existing.js');
+  git('commit', '-q', '-m', 'e2e deliverables commit');
+  const commitSha = git('rev-parse', 'HEAD').trim();
+
+  const archived = await run('workflow_record', {
+    action: 'archive',
+    author: 'fixture-user',
+    reference: 'e2e:archive-ok',
+    commit: commitSha.slice(0, 12),
+    archive_id: 7,
+  });
+  assert.equal(archived.details.deleted, true);
+  assert.equal(archived.details.archive_id, 7);
+  assert.equal(archived.details.commit_sha, commitSha);
+  assert.equal(archived.details.source, dir);
+  assert.equal(archived.details.destination, undefined);
+  assert.throws(() => readdirSync(dir), /ENOENT/);
+  assert.throws(() => readdirSync(join(root, 'openspec', 'archive')), /ENOENT/);
 });
 
 test('workflow workers receive only the read-only tool and a phase-specific gate', () => {
