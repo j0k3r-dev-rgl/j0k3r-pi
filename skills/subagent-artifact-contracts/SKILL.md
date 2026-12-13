@@ -187,7 +187,7 @@ Sections after `Workflow Status`:
 7. `Applicable Code & Scope Compliance`
 8. `Post-Verification Continuity Snapshot`
 
-For new Planned changes, compute the continuity snapshot via read-only `workflow_check({ change_dir, phase: "snapshot" })` (paginating `diagnostic_offset` on `next_offset`). For historical exemptions without `workflow_check`, use sorted `[absolutePath, state, hash]` (`present` + lowercase SHA-256, or `absent` + `""`), UTF-16 `a < b` sort, and `sha256(JSON.stringify(sortedRecords))` with the exact reproducible read-only command. Any `DRIFT`, duplicate path, or unexpected symlink blocks `READY`.
+For new Planned changes, compute the continuity snapshot via read-only `workflow_check({ change_dir, phase: "snapshot" })` (paginating `diagnostic_offset` on `next_offset`). After writing `verify.md`—and after any subsequent edit to `verify.md`—`03-verify` must run `workflow_check({ change_dir, phase: "verify" })`, fix any structural defects in-place, and recheck until `PASS` with `verify_artifact_checked: true` (`verify.md validated`) before returning `READY`. For historical exemptions without `workflow_check`, use sorted `[absolutePath, state, hash]` (`present` + lowercase SHA-256, or `absent` + `""`), UTF-16 `a < b` sort, and `sha256(JSON.stringify(sortedRecords))` with the exact reproducible read-only command. Any `DRIFT`, duplicate path, or unexpected symlink blocks `READY`.
 
 ## Structured Receipt Boundary
 

@@ -293,7 +293,7 @@ test('preserves cancellation instead of reporting a validation failure', async (
   await assert.rejects(() => f.run({ change_dir: f.dir, phase: 'plan' }, controller.signal), { name: 'AbortError' });
 });
 
-test('accepts standard Markdown formatting and prose test counts in verify.md while still rejecting non-PASS results', (t) => {
+test('accepts standard Markdown formatting and prose test counts in verify.md while still rejecting non-PASS results', async (t) => {
   const f = fixture(t);
   const plan = checkWorkflow(f.dir, 'plan');
   recordWorkflow(f.dir, 'authorize', { author: 'j0k3r', reference: 'approval', plan_sha256: plan.plan_sha256 });
@@ -302,8 +302,22 @@ test('accepts standard Markdown formatting and prose test counts in verify.md wh
   writeFileSync(join(f.dir, 'apply.md'), '## Workflow Status\n- Status: READY\n- Blockers: None\n\n## Implementation Summary\nMINI-001\n');
   recordWorkflow(f.dir, 'candidate', { executors: ['impl-1'], files: [file] });
 
-  // Before verify.md exists, phase verify passes continuity check.
-  checkWorkflow(f.dir, 'verify');
+  // Before verify.md exists, phase verify passes continuity check with verify_artifact_checked=false.
+  const preVerify = checkWorkflow(f.dir, 'verify');
+  assert.equal(preVerify.verify_artifact_checked, false);
+
+  // Tool output before verify.md exists must tell the verifier to re-run phase="verify" after writing verify.md.
+  const checkTool = createWorkflowCheckTool();
+  const preToolResult = await checkTool.execute('t-pre', { change_dir: f.dir, phase: 'verify' }, undefined, undefined, { cwd: f.root });
+  assert.equal(preToolResult.details.status, 'PASS');
+  assert.equal(preToolResult.details.verify_artifact_checked, false);
+  assert.match(preToolResult.content[0].text, /verify\.md not yet READY\/validated/);
+  assert.match(preToolResult.details.next_action, /re-run workflow_check phase="verify"/i);
+
+  // Snapshot next_action must also instruct running workflow_check phase="verify" after editing verify.md.
+  const snapToolResult = await checkTool.execute('t-snap', { change_dir: f.dir, phase: 'snapshot' }, undefined, undefined, { cwd: f.root });
+  assert.equal(snapToolResult.details.status, 'PASS');
+  assert.match(snapToolResult.details.next_action, /workflow_check phase="verify"/i);
 
   // Markdown backticks/bold, section-only PASS, and prose mentioning "0 fail, 0 skip" / "fail-closed" must pass.
   const passingVerify = [
@@ -323,7 +337,34 @@ test('accepts standard Markdown formatting and prose test counts in verify.md wh
   writeFileSync(join(f.dir, 'verify.md'), passingVerify);
 
   // Ready verify.md is validated during checkWorkflow(verify) and recordWorkflow(verify).
-  checkWorkflow(f.dir, 'verify');
+  const postVerify = checkWorkflow(f.dir, 'verify');
+  assert.equal(postVerify.verify_artifact_checked, true);
+  const postToolResult = await checkTool.execute('t-post', { change_dir: f.dir, phase: 'verify' }, undefined, undefined, { cwd: f.root });
+  assert.equal(postToolResult.details.status, 'PASS');
+  assert.equal(postToolResult.details.verify_artifact_checked, true);
+  assert.match(postToolResult.content[0].text, /verify\.md validated/);
+
+  // Explicit Verification Result: PASS with non-contradictory summary prose and MINI-001: Title cells must pass.
+  const proseAndTitledVerify = [
+    '## Workflow Status',
+    '- Status: READY',
+    '- Blockers: None',
+    '',
+    '## Verification Result',
+    '- Verification Result: PASS',
+    '',
+    'All MINI contracts passed independent verification with 0 fail and 0 skip.',
+    '',
+    '## Evidence Matrix',
+    '| MINI | Acceptance Checks | Independent Verification Evidence | Result |',
+    '|---|---|---|---|',
+    '| `MINI-001`: Source module result | Verifies return value | `npm test` (12 pass, 0 fail) | PASS |',
+    '',
+  ].join('\n');
+  writeFileSync(join(f.dir, 'verify.md'), proseAndTitledVerify);
+  assert.equal(checkWorkflow(f.dir, 'verify').verify_artifact_checked, true);
+
+  writeFileSync(join(f.dir, 'verify.md'), passingVerify);
   recordWorkflow(f.dir, 'verify', { executor: 'verify-1' });
   checkWorkflow(f.dir, 'deliver');
 
@@ -334,8 +375,12 @@ test('accepts standard Markdown formatting and prose test counts in verify.md wh
     ['SKIP result cell', passingVerify.replace('| `PASS` |', '| SKIP |'), /missing passing evidence/],
     ['mixed PASS/FAIL result cell', passingVerify.replace('| `PASS` |', '| PASS (1 FAIL) |'), /missing passing evidence/],
     ['contradictory Verification Result', passingVerify.replace('**PASS**', 'PASS\nFAIL'), /Verification Result: PASS/],
+    ['explicit PASS with contradictory FAIL line', proseAndTitledVerify.replace('All MINI contracts passed independent verification with 0 fail and 0 skip.', 'FAIL'), /Verification Result: PASS/],
+    ['explicit PASS with contradictory Result: FAIL line', proseAndTitledVerify.replace('All MINI contracts passed independent verification with 0 fail and 0 skip.', 'Result: FAIL'), /Verification Result: PASS/],
     ['explicit Verification Result: FAIL', passingVerify.replace('**PASS**', 'Verification Result: FAIL'), /Verification Result: PASS/],
     ['missing evidence cell', passingVerify.replace('| Verifies fail-closed error path | `npm test` (45 pass, 0 fail, 0 skip; 1 opt-in live skip; pending: none) |', '| | |'), /missing passing evidence/],
+    ['titled MINI cell with missing evidence cell', proseAndTitledVerify.replace('| Verifies return value | `npm test` (12 pass, 0 fail) |', '| | |'), /missing passing evidence/],
+    ['multi-MINI combined cell', proseAndTitledVerify.replace('`MINI-001`: Source module result', 'MINI-001 & MINI-002'), /one passing evidence row/],
   ]) {
     writeFileSync(join(f.dir, 'verify.md'), mutated);
     assert.throws(() => checkWorkflow(f.dir, 'verify'), pattern, `checkWorkflow(verify) should reject ${label}`);
@@ -344,7 +389,7 @@ test('accepts standard Markdown formatting and prose test counts in verify.md wh
 
   // A prior BLOCKED verify.md must NOT block pre-verify continuity checks when launching a fresh verifier.
   writeFileSync(join(f.dir, 'verify.md'), '## Workflow Status\n- Status: BLOCKED\n- Blockers: Prior failure\n\n## Verification Result\nFAIL\n');
-  checkWorkflow(f.dir, 'verify');
+  assert.equal(checkWorkflow(f.dir, 'verify').verify_artifact_checked, false);
 });
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');

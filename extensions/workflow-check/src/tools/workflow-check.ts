@@ -60,6 +60,7 @@ export function createWorkflowCheckTool() {
     promptSnippet: 'Validate a Planned Workflow change, compute continuity snapshot, or run baseline-relative Surface Check using change_dir and phase',
     promptGuidelines: [
       'Use workflow_check with phase plan before a new plan READY handoff; fix structural defects in the assigned plan and recheck in the same invocation.',
+      'Use workflow_check with phase verify after writing or editing verify.md (requiring verify_artifact_checked=true with PASS) before a READY handoff; fix structural defects in verify.md and recheck in the same invocation.',
       'Use workflow_check with phase snapshot during independent verification or pre-archive continuity checks instead of ad-hoc hashing scripts; page with diagnostic_offset when next_offset is returned.',
       'Use workflow_check with phase surface after apply against a captured baseline to attribute deltas and obtain exact candidate_files.',
       'Use workflow_check at the applicable orchestrator phase gate. PASS is structural/continuity evidence, never user consent or functional acceptance.',
@@ -110,6 +111,11 @@ export function createWorkflowCheckTool() {
             violation_count: validation.violations.length,
           };
           diagnostic = formatSurfaceDiagnostic(status, validation);
+        } else if (params.phase === 'verify') {
+          const artifactNote = validation.verify_artifact_checked
+            ? 'verify.md validated'
+            : 'verify.md not yet READY/validated — re-run phase="verify" after writing verify.md';
+          diagnostic = `flow-check: PASS verify (${validation.contract_count} contracts; ${artifactNote})`;
         } else {
           diagnostic = `flow-check: PASS ${params.phase} (${validation.contract_count} contracts)`;
         }
@@ -126,9 +132,11 @@ export function createWorkflowCheckTool() {
       const next_action = status === 'BLOCKED' ? 'Stop dependent work; resolve the diagnostic within assigned authority and recheck. No automatic phase advancement.' : {
         plan: 'Orchestrator reviews the plan and applicable explicit implementation consent before workflow_record authorize.',
         apply: 'Capture the Surface Check baseline via workflow_record action="baseline", then delegate authorized implementation; workers complete required tests and their apply summary.',
-        verify: 'Independently verify every MINI, capture continuity via workflow_check phase="snapshot", and write verify.md before the orchestrator records verification.',
+        verify: validation.verify_artifact_checked
+          ? 'verify.md passed structural validation; ensure workflow_check phase="snapshot" is clean (MATCH) and return READY handoff so the orchestrator can run workflow_record verify.'
+          : 'Independently verify every MINI, capture continuity via workflow_check phase="snapshot", write verify.md, then re-run workflow_check phase="verify" after your final verify.md edit (requiring verify.md validated PASS) before returning READY.',
         deliver: 'Report verified completion; archive only with explicit approval via workflow_record action="archive".',
-        snapshot: 'Record the returned continuity snapshot records and snapshot_sha256 in verify.md, then proceed to workflow_record verify or archive.',
+        snapshot: 'Record the returned continuity snapshot records and snapshot_sha256 in verify.md, then run workflow_check phase="verify" after your final verify.md edit to validate verify.md before returning READY (or proceed to workflow_record verify/archive if verify.md is already validated).',
         surface: 'Pass candidate_files and all actual implementation session IDs to workflow_record action="candidate".',
       }[params.phase];
       const sessionsHint = params.phase === 'deliver' && Array.isArray(validation.sessions) && validation.sessions.length

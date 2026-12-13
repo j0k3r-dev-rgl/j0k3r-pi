@@ -499,7 +499,12 @@ function verifyResultPass(text) {
   if (explicit.length > 0) {
     if (explicit.length !== 1 || explicit[0] !== 'PASS') return false;
     const extra = secLines.filter((line) => !/^(?:-\s+)?(?:\*\*|__)?Verification Result(?:\*\*|__)?:/i.test(line));
-    return extra.every((line) => unwrapMarkdown(line.replace(/^-\s+/, '')) === 'PASS');
+    return extra.every((line) => {
+      const norm = unwrapMarkdown(line.replace(/^-\s+/, ''));
+      if (nonPassToken.test(norm) || mixedPassFail.test(norm)) return false;
+      if (/^(?:verdict|result|status|outcome)\s*:\s*(?!PASS\s*$)/i.test(norm)) return false;
+      return true;
+    });
   }
   return secLines.length === 1 && unwrapMarkdown(secLines[0].replace(/^-\s+/, '')) === 'PASS';
 }
@@ -512,6 +517,15 @@ function parseTableCells(line) {
 const isSeparatorRow = (cells) => cells.length > 0 && cells.every((cell) => /^:?-{2,}:?$/.test(cell));
 const nonPassToken = /^(?:FAIL|FAILED|BLOCKED|SKIP|SKIPPED|PENDING|PARTIAL)$/i;
 const mixedPassFail = /^PASS\b.*\b(?:FAIL|FAILED|BLOCKED|SKIP|SKIPPED|PENDING|PARTIAL)\b/i;
+
+function matchesMiniCell(cell, id) {
+  const norm = unwrapMarkdown(cell);
+  if (norm === id) return true;
+  const prefix = norm.match(/^(?:`|\*\*|__)?(MINI-\d{3,})(?:`|\*\*|__)?(?:\s*[:—–-]\s+)(.+)$/);
+  if (!prefix || prefix[1] !== id) return false;
+  const allIds = norm.match(/MINI-\d{3,}/g) ?? [];
+  return allIds.length === 1 && allIds[0] === id;
+}
 
 function verificationHash(dir, plan) {
   const raw = bytes(join(dir, 'verify.md'));
@@ -527,13 +541,14 @@ function verificationHash(dir, plan) {
   const resultCol = header.findIndex((cell) => /^(?:result|status|verdict|outcome|pass\b.*)$/.test(cell));
   const dataRows = tableRows.filter((cells, index) => !isSeparatorRow(cells) && !(sepIndex > 0 && index === sepIndex - 1));
   for (const id of plan.ids) {
-    const matches = dataRows.filter((cells) => cells.some((cell) => unwrapMarkdown(cell) === id));
+    const matches = dataRows.filter((cells) => cells.some((cell) => matchesMiniCell(cell, id)));
     if (matches.length !== 1) fail(`verify.md needs one passing evidence row for ${id}`);
+    const miniCol = matches[0].findIndex((cell) => matchesMiniCell(cell, id));
     const normCells = matches[0].map(unwrapMarkdown);
     const hasPass = resultCol >= 0 && resultCol < normCells.length
       ? normCells[resultCol] === 'PASS'
       : normCells.includes('PASS');
-    const hasEvidence = normCells.some((cell, index) => cell && cell !== id && cell !== 'PASS' && index !== resultCol);
+    const hasEvidence = normCells.some((cell, index) => cell && index !== miniCol && index !== resultCol && cell !== 'PASS');
     const hasNonPassCell = normCells.some((cell) => nonPassToken.test(cell) || mixedPassFail.test(cell));
     if (!hasPass || !hasEvidence || hasNonPassCell) fail(`verify.md missing passing evidence for ${id}`);
   }
@@ -973,9 +988,13 @@ export function checkWorkflow(directory, phase, options, hooks) {
     if (phase === 'verify' || phase === 'deliver') implementation(receipt, dir, plan);
     if (phase === 'verify') {
       const verifyRaw = bytes(join(dir, 'verify.md'), true);
-      if (verifyRaw && /^- Status: READY\s*$/m.test(section(verifyRaw.toString('utf8'), 'Workflow Status'))) {
+      const verify_artifact_checked = Boolean(
+        verifyRaw && /^- Status: READY\s*$/m.test(section(verifyRaw.toString('utf8'), 'Workflow Status')),
+      );
+      if (verify_artifact_checked) {
         verificationHash(dir, plan);
       }
+      return { contract_count: plan.ids.length, plan_sha256: plan.hash, verify_artifact_checked };
     }
     if (phase === 'deliver') {
       const verified = receipt.verification;
