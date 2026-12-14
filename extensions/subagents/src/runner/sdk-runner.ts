@@ -12,6 +12,7 @@ import { expandToolPatterns } from '../tool-patterns.js';
 import { composeLeanSystemPrompt } from './tool-guidelines.js';
 import { ASK_ORCHESTRATOR_GUIDELINE, createAskOrchestratorTool } from './ask-orchestrator-tool.js';
 import { REPORT_ORCHESTRATOR_GUIDELINE, createReportOrchestratorTool } from './report-orchestrator-tool.js';
+import { INLINE_CONTEXT_GUARD_PATH, createSubagentContextHandoffGuard } from './context-handoff-guard.js';
 
 function modelLabel(model: any): string | undefined {
   if (!model) return undefined;
@@ -59,6 +60,9 @@ function isolateSubagentExtensions(base: any): any {
       handlers: new Map([...((extension.handlers as Map<string, unknown[]>) ?? new Map())]
         .filter(([event]) => {
           if (extension?.path === INLINE_MEMORY_ADAPTER_PATH && event === 'message_start') {
+            return true;
+          }
+          if (extension?.path === INLINE_CONTEXT_GUARD_PATH && event === 'turn_end') {
             return true;
           }
           return SUBAGENT_ALLOWED_EXTENSION_EVENTS.has(event);
@@ -267,6 +271,7 @@ async function createSession(
     attempt?: number;
   },
   customTools?: unknown[],
+  onContextGuardTriggered?: (info: { percent: number; thresholdPercent: number }) => void,
 ) {
   const piSdk = await loadPiSdkModule();
   const { createAgentSession, SessionManager } = piSdk;
@@ -313,7 +318,11 @@ async function createSession(
   const DefaultResourceLoader = safeSdkProperty(piSdk, 'DefaultResourceLoader');
   const createEventBus = safeSdkProperty(piSdk, 'createEventBus');
   const childEventBus = typeof createEventBus === 'function' ? createEventBus() : undefined;
-  const extensionFactories = memoryIntegration ? [memoryIntegration.memoryInvocationAdapter] : [];
+  const contextGuard = createSubagentContextHandoffGuard({ onTriggered: onContextGuardTriggered });
+  const extensionFactories = [
+    ...(memoryIntegration ? [memoryIntegration.memoryInvocationAdapter] : []),
+    contextGuard.extensionFactory,
+  ];
 
   if (config.session_resources === 'lean') {
     if (typeof DefaultResourceLoader !== 'function') throw new Error('Subagent lean session resources require DefaultResourceLoader from Pi SDK.');
@@ -335,20 +344,22 @@ async function createSession(
     await resourceLoader.reload();
     options.agentDir = agentDir;
     options.resourceLoader = resourceLoader;
-  } else if (typeof DefaultResourceLoader === 'function' && memoryIntegration && childEventBus) {
-    const resourceLoader = new DefaultResourceLoader({
+  } else if (typeof DefaultResourceLoader === 'function' && extensionFactories.length > 0) {
+    const loaderOptions: Record<string, unknown> = {
       cwd,
       agentDir,
       settingsManager: options.settingsManager,
-      eventBus: childEventBus,
       extensionFactories,
-    });
+    };
+    if (childEventBus) loaderOptions.eventBus = childEventBus;
+    const resourceLoader = new DefaultResourceLoader(loaderOptions);
     await resourceLoader.reload();
     options.agentDir = agentDir;
     options.resourceLoader = resourceLoader;
   }
 
   const created = await createAgentSession(options);
+  contextGuard.bindSession(created?.session);
   if (memoryIntegration && created?.extensionsResult?.runtime?.createContext) {
     try {
       const childContext = created.extensionsResult.runtime.createContext();
@@ -361,6 +372,7 @@ async function createSession(
     nested_session_path: resolvedSessionPath,
     pi_version: versionFromPiSdk(piSdk),
     memoryIntegration,
+    contextGuard,
   };
 }
 
@@ -450,6 +462,7 @@ export const sdkSubagentRunner: SubagentRunner = async ({ definition, task, task
       nested_session_path: resolvedNestedSessionPath,
       pi_version: piVersion,
       memoryIntegration,
+      contextGuard,
     } = await createSession(
       model,
       cwd,
@@ -466,6 +479,11 @@ export const sdkSubagentRunner: SubagentRunner = async ({ definition, task, task
         attempt: attemptNumber,
       },
       customTools,
+      ({ percent, thresholdPercent }) => {
+        onActivity?.({
+          message: `context guard triggered (${percent.toFixed(1)}% >= ${thresholdPercent}%): requesting clean handoff`,
+        });
+      },
     );
     registerLiveBridge?.(createLiveSteeringBridge(session, piVersion));
     onActivity?.({ message: 'nested session ready', nested_session_path: resolvedNestedSessionPath });
@@ -502,7 +520,8 @@ export const sdkSubagentRunner: SubagentRunner = async ({ definition, task, task
         throw new Error('Subagent was aborted');
       }
       await secureSessionPathWhenReady(resolvedNestedSessionPath);
-      return { result, usage, thread_snapshot, interaction_request, system_prompt: effectiveSystemPrompt, nested_session_path: resolvedNestedSessionPath };
+      const finalResult = contextGuard.appendHandoffNoticeIfNeeded(result);
+      return { result: finalResult, usage, thread_snapshot, interaction_request, system_prompt: effectiveSystemPrompt, nested_session_path: resolvedNestedSessionPath };
     } catch (error) {
       outcome = signal.aborted ? 'cancelled' : 'failed';
       if (signal.aborted) await abortBridge.abortSession();
