@@ -88,7 +88,14 @@ No trailing prose. If output path authority is missing, return `BLOCKED` with `A
 
 Archive traceability is orchestrator-authored through the always-active `memory_archive` (`save|search|get|list|reindex`) tool, which persists complete workflow Markdown plus a dedicated embedding `summary` in isolated `workflow_*` tables (`workflow_type` `planned` | `direct`) with zero `memory_search` pollution.
 
-- **`summary` contract** (required in both modes): concise plain English optimized for a 384-d E5 embedding, covering the `slug` and goal, completed `MINI-###` deliverables (or Direct Orchestrator change outcomes), key decisions and constraints, verification/validation outcome, and the verified Git `commit`, excluding raw secrets, full verbatim Markdown dumps, and raw logs.
+- **`summary` contract** (required in both modes): concise, explicit English optimized for a 384-d E5 embedding (because `memory_archive` embeds ONLY `summary`). Structure every summary to cover:
+  - `Modules:` affected services/packages/directories;
+  - `Added:` new features, endpoints, modals, packages, or fields;
+  - `Changed:` modified behavior, business rules, contracts, or refactors;
+  - `Removed:` explicitly removed features, endpoints, flags, or behaviors **and why** (critical so future agents do not re-introduce intentionally removed behavior);
+  - `Key identifiers:` concrete entities, routes, tables, packages, or `MINI-###` deliverables (preserve exact technical literals); and
+  - `Verification & commit:` final validation outcome and verified Git `commit` SHA.
+  Exclude raw secrets, full verbatim Markdown dumps, and raw logs.
 - **Planned Workflow (2 steps)**: step 1 `memory_archive({ action: "save", change_dir, summary, commit, started_at? })` auto-derives `slug` and `started_at` and stores `workflow_type: "planned"`; require `committed: true` and a positive integer `archive_id`. Step 2 `workflow_record({ change_dir, action: "archive", author, reference, commit, archive_id })` deletes `openspec/changes/<slug>` only after its gates pass (delete-on-archived).
 - **Direct Orchestrator (single step)**: `memory_archive({ action: "save", markdown_content, slug, commit, summary, started_at? })` stores `workflow_type: "direct"` with a synthetic `direct.md` manifest and `started_at` defaults to `finished_at`; no `workflow_record archive`, `flow.json`, or change directory applies.
 - Both modes require non-empty `summary` and a valid Git `commit`; preserve historical `openspec/archive/` directories without automatic migration.

@@ -31,6 +31,7 @@ tools:
   - memory_search
   - memory_get
   - memory_save
+  - memory_archive
   - codegraph_status
   - codegraph_explore
   - codegraph_node
@@ -45,7 +46,7 @@ Perform explicitly authorized, bounded deep research and write exactly two Markd
 
 ## Memory
 
-Follow active `memory_*` tool guidelines. Cite `memory:<id>` only as historical context and corroborate material claims with current authorized sources. Before handoff, if research established confirmed reusable findings, root causes, conventions, or lessons with source/context, persist them with `memory_save` (no separate request needed; skip if none; never save the report itself or volatile news).
+Follow active `memory_*` tool guidelines. When investigating project history, prior implementations, or removed features, check `memory_archive` in read-only mode (`search` with `hybrid` for concepts / `fts5` for exact literals, `list` to browse chronologically, `get` to read full archived Markdown) alongside `memory_search` + `memory_get`; never call `memory_archive` `save` or `reindex` (orchestrator-only). Cite `memory:<id>` / `archive:<id>` only as historical context and corroborate material claims with current authorized sources/code. Before handoff, if research established confirmed reusable findings, root causes, conventions, or lessons with source/context, persist them with `memory_save` (no separate request needed; skip if none; never save the report itself or volatile news).
 
 ## Required Input
 

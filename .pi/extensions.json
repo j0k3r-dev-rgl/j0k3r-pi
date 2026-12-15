@@ -9,6 +9,6 @@
   "pdf-review": false,
   "codegraph": true,
   "skill-registry": true,
-  "workflow-check": false,
+  "workflow-check": true,
   "google-tts": false
 }
